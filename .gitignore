@@ -1,0 +1,92 @@
+# See https://docs.github.com/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
+
+# Compiled output
+/dist
+/tmp
+/out-tsc
+/bazel-out
+
+# Node
+/node_modules
+npm-debug.log
+yarn-error.log
+
+# IDEs and editors
+.idea/
+.vs/
+**/.vs/
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+
+# Visual Studio Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/mcp.json
+.history/*
+.claude/settings.local.json
+
+# Miscellaneous
+/.angular/cache
+.sass-cache/
+/connect.lock
+/coverage
+/libpeerconnection.log
+testem.log
+/typings
+__screenshots__/
+
+# System files
+.DS_Store
+Thumbs.db
+
+# ------------------------------
+# Backend (.NET) build artifacts
+# ------------------------------
+**/bin/
+**/obj/
+**/TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Local runtime/generated assets
+src/backend/AIAnimateContentCreation/wwwroot/generated/
+src/backend/AIAnimateContentCreation/wwwroot/asset-cache/
+src/backend/AIAnimateContentCreation/news-library.db
+src/backend/AIAnimateContentCreation/artifacts/
+src/backend/_pwbuild/
+src/backend/AIAnimateContentCreation/*-tokens.json
+artifacts/
+
+# ------------------------------
+# Secrets / environment files
+# ------------------------------
+.env
+.env.*
+!.env.example
+*.env
+*.local
+secrets.json
+secrets.*
+*.pfx
+*.pem
+*.key
+*.crt
+
+# Keep base appsettings if it contains non-secret defaults,
+# but never commit local/development overrides.
+**/appsettings.Development.json
+**/appsettings.Local.json
+**/appsettings.*.local.json
+
+# Azure / publishing profiles
+**/Properties/PublishProfiles/*.pubxml
+**/Properties/PublishProfiles/*.publishsettings

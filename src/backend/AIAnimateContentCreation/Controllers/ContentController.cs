@@ -1,0 +1,247 @@
+using AIAnimateContentCreation.Models;
+using AIAnimateContentCreation.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace AIAnimateContentCreation.Controllers;
+
+[ApiController]
+[Route("api/[controller]")]
+public class ContentController(ContentAiService openAiService, SceneAiService sceneAiService, VisionAiService visionAiService, ResearchAgentService researchAgent) : ControllerBase
+{
+    /// <summary>
+    /// Step 1 of the Content Only two-step flow.
+    /// Returns plain readable educational prose for user review — no scene breakdown.
+    /// The client shows this text and waits for the user to Accept before calling /generate.
+    /// </summary>
+    [HttpPost("generate-raw")]
+    public async Task<IActionResult> GenerateRaw([FromBody] ContentRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Topic))
+            return BadRequest(new { error = "Topic is required." });
+
+        var rawContent = await openAiService.GenerateRawContentAsync(
+            request.Topic,
+            request.ContentTone     ?? "educational",
+            request.Language        ?? "english",
+            string.IsNullOrWhiteSpace(request.CustomResearchContext) ? null : request.CustomResearchContext,
+            request.SceneCount,
+            request.TargetDurationSecs,
+            request.VideoMode       ?? "short");
+
+        return Ok(new { topic = request.Topic, raw_content = rawContent });
+    }
+
+    /// <summary>
+    /// Conversational refinement of raw educational content.
+    /// Accepts the full chat history so every reply is grounded in the whole conversation.
+    /// </summary>
+    [HttpPost("chat-refine")]
+    public async Task<IActionResult> ChatRefine([FromBody] ChatRefineRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Topic) || string.IsNullOrWhiteSpace(request.UserMessage))
+            return BadRequest(new { error = "Topic and user_message are required." });
+
+        var reply = await openAiService.ChatRefineAsync(
+            request.Topic,
+            request.CurrentContent,
+            request.History,
+            request.UserMessage);
+
+        return Ok(new ChatRefineResponse(reply));
+    }
+
+    // ── Scene outline flow ────────────────────────────────────────────────────
+
+    [HttpPost("extract-key-points")]
+    public async Task<IActionResult> ExtractKeyPoints([FromBody] ExtractKeyPointsRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Content))
+            return BadRequest(new { error = "Content is required." });
+
+        var keyPoints = await sceneAiService.ExtractKeyPointsAsync(request.Topic, request.Content);
+        return Ok(new ExtractKeyPointsResponse(keyPoints));
+    }
+
+    [HttpPost("generate-outline")]
+    public async Task<IActionResult> GenerateOutline([FromBody] GenerateOutlineRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Topic) || string.IsNullOrWhiteSpace(request.Content))
+            return BadRequest(new { error = "Topic and content are required." });
+
+        var outline = await sceneAiService.GenerateOutlineAsync(
+            request.Topic, request.Content, request.SelectedKeyPoints, request.Template);
+
+        return Ok(new GenerateOutlineResponse(outline));
+    }
+
+    /// <summary>
+    /// Generates the full scene breakdown from the user-approved outline.
+    /// The outline is injected as a REQUIRED SCENE PLAN so the AI follows it exactly.
+    /// </summary>
+    [HttpPost("generate-from-outline")]
+    public async Task<IActionResult> GenerateFromOutline([FromBody] GenerateFromOutlineRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Topic) || request.Outline.Count == 0)
+            return BadRequest(new { error = "Topic and outline are required." });
+
+        var scenePlan = new System.Text.StringBuilder();
+        scenePlan.AppendLine("REQUIRED SCENE PLAN — follow EXACTLY, one scene per entry:");
+        foreach (var s in request.Outline)
+            scenePlan.AppendLine($"  Scene {s.SceneNumber} → {s.Role}: {s.Description}");
+
+        var context =
+            $"═══ APPROVED CONTENT ═══\n{request.Content}\n═══ END ═══\n\n" +
+            scenePlan.ToString();
+
+        var result = await openAiService.GenerateAsync(
+            request.Topic,
+            sceneCount:        request.Outline.Count,
+            contentTone:       request.ContentTone,
+            language:          request.Language,
+            researchContext:   context,
+            imageModel:        request.ImageModel);
+
+        return Ok(new ContentOnlyGenerateResponse
+        {
+            Content            = result,
+            ResearchUsed       = false,
+            ResearchFactsFound = 0,
+            ResearchSources    = [],
+            ResearchContext    = string.Empty,
+        });
+    }
+
+    [HttpPost("refine-scene")]
+    public async Task<IActionResult> RefineScene([FromBody] RefineSceneRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.CurrentNarration) || string.IsNullOrWhiteSpace(request.UserMessage))
+            return BadRequest(new { error = "current_narration and user_message are required." });
+
+        var (narration, visual) = await sceneAiService.RefineSceneAsync(
+            request.Topic, request.Role, request.CurrentNarration, request.UserMessage);
+
+        return Ok(new RefineSceneResponse(narration, visual));
+    }
+
+    [HttpPost("generate")]
+    public async Task<IActionResult> Generate([FromBody] ContentRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Topic))
+            return BadRequest(new { error = "Topic is required." });
+
+        var researchContext = string.IsNullOrWhiteSpace(request.CustomResearchContext)
+            ? null
+            : $"""
+              ═══ IMAGE / RESEARCH CONTEXT (treat this as ground truth — script MUST be based on this) ═══
+              {request.CustomResearchContext}
+              ═══ END CONTEXT ═══
+              """;
+
+        var result = await openAiService.GenerateAsync(
+            request.Topic,
+            request.SceneCount,
+            request.ContentTone,
+            request.Language,
+            researchContext,
+            request.ImageModel);
+        return Ok(result);
+    }
+
+    [HttpPost("generate-with-research")]
+    public async Task<IActionResult> GenerateWithResearch([FromBody] ContentRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Topic))
+            return BadRequest(new { error = "Topic is required." });
+
+        var research = request.UseResearch
+            ? await researchAgent.ResearchAsync(request.Topic)
+            : ResearchResult.Empty;
+
+        var mergedResearchContext = string.IsNullOrWhiteSpace(request.CustomResearchContext)
+            ? research.Context
+            : string.IsNullOrWhiteSpace(research.Context)
+                ? request.CustomResearchContext
+                : $"{request.CustomResearchContext}\n\n{research.Context}";
+
+        var wrappedContext = string.IsNullOrWhiteSpace(mergedResearchContext)
+            ? null
+            : $"""
+              ═══ IMAGE / RESEARCH CONTEXT (treat this as ground truth — script MUST be based on this) ═══
+              {mergedResearchContext}
+              ═══ END CONTEXT ═══
+              """;
+
+        var result = await openAiService.GenerateAsync(
+            request.Topic,
+            request.SceneCount,
+            request.ContentTone,
+            request.Language,
+            wrappedContext,
+            request.ImageModel);
+
+        return Ok(new ContentOnlyGenerateResponse
+        {
+            Content = result,
+            ResearchUsed = request.UseResearch && !string.IsNullOrWhiteSpace(research.Context),
+            ResearchFactsFound = research.FactCount,
+            ResearchSources = research.Sources,
+            ResearchContext = mergedResearchContext ?? string.Empty
+        });
+    }
+
+    /// <summary>
+    /// Upload an image (diagram, slide, screenshot) → vision-analyzes it →
+    /// generates a full video script grounded in the image content.
+    /// </summary>
+    [HttpPost("generate-from-image")]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> GenerateFromImage(
+        IFormFile image,
+        [FromForm] int sceneCount = 8,
+        [FromForm] string contentTone = "mentor",
+        [FromForm] string language = "english",
+        [FromForm] string imageModel = "studio-3d")
+    {
+        if (image is null || image.Length == 0)
+            return BadRequest(new { error = "Image file is required." });
+
+        var allowedTypes = new[] { "image/png", "image/jpeg", "image/webp", "image/gif" };
+        if (!allowedTypes.Contains(image.ContentType, StringComparer.OrdinalIgnoreCase))
+            return BadRequest(new { error = "Unsupported image type. Use PNG, JPEG, WEBP, or GIF." });
+
+        using var ms = new MemoryStream();
+        await image.CopyToAsync(ms);
+        var bytes = ms.ToArray();
+
+        // Step 1: Vision-analyze the image to extract all text, steps, and diagram flow
+        var analysis = await visionAiService.AnalyzeImageAsync(bytes, image.ContentType);
+
+        // Step 2: Build a rich research context from the vision output
+        var researchContext = $"""
+            ═══ IMAGE / RESEARCH CONTEXT (treat this as ground truth — script MUST teach exactly this) ═══
+            Title: {analysis.Title}
+            Source: {analysis.Source ?? "Unknown"}
+            Topic: {analysis.Topic}
+
+            Summary:
+            {analysis.Description}
+
+            Key Concepts: {string.Join(", ", analysis.KeyConcepts)}
+
+            Detailed Explanation (extracted directly from the image — use this as your primary source):
+            {analysis.DetailedExplanation}
+            ═══ END CONTEXT ═══
+            """;
+
+        // Step 3: Generate script grounded in the image context
+        var result = await openAiService.GenerateAsync(
+            analysis.Topic,
+            sceneCount,
+            contentTone,
+            language,
+            researchContext,
+            imageModel);
+
+        return Ok(new { analysis, script = result });
+    }
+}
