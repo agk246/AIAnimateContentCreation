@@ -962,7 +962,14 @@ export class HomeComponent implements OnInit, OnDestroy {
         this.brokenImages.update(s => { const n = new Set(s); n.delete(sceneIndex); return n; });
         this.reviewScenes.update(scenes =>
           scenes.map(s => s.scene_index === sceneIndex
-            ? { ...s, image_url: res.image_url, image_model: s.image_model === 'placeholder' ? 'auto-generated' : s.image_model }
+            ? {
+                ...s,
+                image_url: res.image_url,
+                scene_video_url: res.scene_video_url ?? null,
+                image_model: res.scene_video_url
+                  ? 'user-upload-video'
+                  : (s.image_model === 'placeholder' ? 'auto-generated' : s.image_model),
+              }
             : s)
         );
         this.regeneratingIdx.set(null);
@@ -983,7 +990,14 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.videoSvc.uploadImage(sid, sceneIndex, file).subscribe({
       next: (res) => {
         this.reviewScenes.update(scenes =>
-          scenes.map(s => s.scene_index === sceneIndex ? { ...s, image_url: res.image_url, image_model: 'user-upload' } : s));
+          scenes.map(s => s.scene_index === sceneIndex
+            ? {
+                ...s,
+                image_url: res.image_url,
+                scene_video_url: res.scene_video_url ?? null,
+                image_model: res.scene_video_url ? 'user-upload-video' : 'user-upload',
+              }
+            : s));
         this.uploadedByUser.update(set => new Set([...set, sceneIndex]));
         this.uploadingIdx.set(null);
       },
@@ -1087,6 +1101,27 @@ export class HomeComponent implements OnInit, OnDestroy {
     if (idx === null) return null;
     const scene = this.reviewScenes().find(s => s.scene_index === idx);
     return scene ? 'http://localhost:5001' + scene.image_url : null;
+  }
+
+  sceneImageUrl(scene: ScenePreview): string {
+    return 'http://localhost:5001' + scene.image_url;
+  }
+
+  sceneVideoUrl(scene: ScenePreview): string | null {
+    if (scene.scene_video_url) {
+      return 'http://localhost:5001' + scene.scene_video_url;
+    }
+    // Backward-compat: older backend responses may omit scene_video_url
+    // even when a scene was generated as a video asset.
+    const sid = this.sessionId();
+    if (sid && (scene.image_model ?? '').toLowerCase().includes('video')) {
+      return `http://localhost:5001/generated/${sid}/images/scene_${scene.scene_index + 1}.mp4`;
+    }
+    return null;
+  }
+
+  isSceneVideo(scene: ScenePreview): boolean {
+    return this.sceneVideoUrl(scene) !== null;
   }
 
   get hasPlaceholderImages(): boolean {

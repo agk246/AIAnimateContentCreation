@@ -246,6 +246,7 @@ export interface ScenePreview {
   role: string;
   narration: string;
   image_url: string;
+  scene_video_url?: string | null;
   has_diagram: boolean;
   is_reference_image?: boolean;
   image_model?: string;
@@ -281,6 +282,7 @@ export interface PrepareResponse {
 
 export interface RegenerateImageResponse {
   image_url: string;
+  scene_video_url?: string | null;
 }
 
 export interface UrlFetchResult {

@@ -1191,13 +1191,30 @@
               [style.background]="roleBg(scene.role)">
 
               @if (!brokenImages().has(scene.scene_index)) {
-                <img [src]="'http://localhost:5001' + scene.image_url"
-                  class="w-full h-full"
-                  [class.object-cover]="!scene.is_reference_image && scene.image_model !== 'user-upload'"
-                  [class.object-contain]="scene.is_reference_image || scene.image_model === 'user-upload'"
-                  (error)="onImgError(scene.scene_index)"
-                  loading="eager"
-                  [alt]="scene.role" />
+                @if (isSceneVideo(scene)) {
+                  <video
+                    class="w-full h-full object-cover"
+                    [src]="sceneVideoUrl(scene)!"
+                    [poster]="sceneImageUrl(scene)"
+                    muted
+                    loop
+                    autoplay
+                    playsinline
+                    controls
+                    preload="metadata">
+                  </video>
+                  <span class="absolute bottom-2 left-2 bg-emerald-600/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-300/40">
+                    Video clip
+                  </span>
+                } @else {
+                  <img [src]="sceneImageUrl(scene)"
+                    class="w-full h-full"
+                    [class.object-cover]="!scene.is_reference_image && scene.image_model !== 'user-upload'"
+                    [class.object-contain]="scene.is_reference_image || scene.image_model === 'user-upload'"
+                    (error)="onImgError(scene.scene_index)"
+                    loading="eager"
+                    [alt]="scene.role" />
+                }
               } @else {
                 <!-- Broken / not-yet-available image — show role name centred -->
                 <div class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center">

@@ -2,14 +2,43 @@ using AIAnimateContentCreation.Data;
 using AIAnimateContentCreation.Services;
 using AIAnimateContentCreation.Services.Images;
 using AIAnimateContentCreation.Services.Images.Providers;
+using AIAnimateContentCreation.Services.Videos.Providers;
 using AIAnimateContentCreation.Services.Narration;
 using AIAnimateContentCreation.Services.Pipeline;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration
+    .AddJsonFile("appsettings.Development.json", optional: true, reloadOnChange: true)
+    .AddJsonFile("appsettings.Developement.json", optional: true, reloadOnChange: true);
 
-var openAiApiKey = (Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? builder.Configuration["OpenAI:ApiKey"])?.Trim();
-if (string.IsNullOrWhiteSpace(openAiApiKey) || openAiApiKey.StartsWith("__set_", StringComparison.OrdinalIgnoreCase))
+static string? GetValidSecret(params string?[] candidates)
+{
+    foreach (var candidate in candidates)
+    {
+        var value = candidate?.Trim();
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            continue;
+        }
+
+        if (value.StartsWith("__set_", StringComparison.OrdinalIgnoreCase))
+        {
+            continue;
+        }
+
+        return value;
+    }
+
+    return null;
+}
+
+var openAiApiKey = GetValidSecret(
+    Environment.GetEnvironmentVariable("OPENAI_API_KEY"),
+    builder.Configuration["OpenAI:ApiKey"],
+    builder.Configuration["OpenAI__ApiKey"]);
+
+if (string.IsNullOrWhiteSpace(openAiApiKey))
 {
     throw new InvalidOperationException(
         "OpenAI API key is missing or invalid. Configure OpenAI:ApiKey (or OpenAI__ApiKey) or OPENAI_API_KEY with a real key.");
@@ -51,6 +80,9 @@ builder.Services.AddScoped<PixabayImageProvider>();
 builder.Services.AddScoped<OpenverseImageProvider>();
 builder.Services.AddScoped<PollinationsImageProvider>();
 builder.Services.AddScoped<OpenAiImageProvider>();
+builder.Services.AddScoped<PexelsVideoProvider>();
+builder.Services.AddScoped<PixabayVideoProvider>();
+builder.Services.AddScoped<VideoAssetGenerationService>();
 builder.Services.AddScoped<ImageGenerationService>();
 builder.Services.AddScoped<SceneImageOrchestrator>();
 builder.Services.AddScoped<EdgeTtsService>();

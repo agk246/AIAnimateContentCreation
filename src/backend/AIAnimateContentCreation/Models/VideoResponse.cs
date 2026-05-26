@@ -30,6 +30,9 @@ public class ScenePreviewData
     [JsonPropertyName("image_url")]
     public string ImageUrl { get; set; } = string.Empty;
 
+    [JsonPropertyName("scene_video_url")]
+    public string? SceneVideoUrl { get; set; }
+
     [JsonPropertyName("has_diagram")]
     public bool HasDiagram { get; set; }
 
@@ -296,6 +299,9 @@ public class RegenerateImageResponse
 {
     [JsonPropertyName("image_url")]
     public string ImageUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("scene_video_url")]
+    public string? SceneVideoUrl { get; set; }
 }
 
 public class LatestSessionResponse

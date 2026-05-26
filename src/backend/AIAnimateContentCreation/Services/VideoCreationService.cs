@@ -127,6 +127,30 @@ public class VideoCreationService(IConfiguration config)
         await RunFfmpegAsync($"-y -i \"{videoPath}\" -frames:v 1 -q:v 2 \"{thumbPath}\"");
     }
 
+    public async Task CreatePreviewVideoFromImageAsync(string imagePath, string videoPath, string videoMode = "short", int seconds = 4)
+    {
+        var (width, height) = string.Equals(videoMode, "full_explainer", StringComparison.OrdinalIgnoreCase)
+            ? (1920, 1080)
+            : (1080, 1920);
+        await RunFfmpegAsync(
+            $"-y -loop 1 -i \"{imagePath}\" -t {seconds} " +
+            $"-vf \"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}\" " +
+            $"-c:v libx264 -pix_fmt yuv420p -r 25 -movflags +faststart \"{videoPath}\""
+        );
+    }
+
+    public async Task NormalizeSceneVideoAsync(string inputVideoPath, string outputVideoPath, string videoMode = "short", int seconds = 8)
+    {
+        var (width, height) = string.Equals(videoMode, "full_explainer", StringComparison.OrdinalIgnoreCase)
+            ? (1920, 1080)
+            : (1080, 1920);
+        await RunFfmpegAsync(
+            $"-y -fflags +genpts -avoid_negative_ts make_zero -ss 0 -i \"{inputVideoPath}\" -t {seconds} " +
+            $"-vf \"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}\" " +
+            $"-an -c:v libx264 -pix_fmt yuv420p -r 25 -movflags +faststart \"{outputVideoPath}\""
+        );
+    }
+
     public async Task<string> CreateSilentAudioAsync(string outputPath, int durationSeconds = 4)
     {
         await RunFfmpegAsync(
@@ -148,7 +172,7 @@ public class VideoCreationService(IConfiguration config)
     {
         var sessionDir = Path.GetDirectoryName(outputPath)!;
         var tempClips = Enumerable.Range(0, scenes.Count)
-            .Select(i => Path.Combine(sessionDir, $"clip_{i}.mp4"))
+            .Select(i => Path.Combine(sessionDir, $"clip_{i}.mkv"))
             .ToList();
 
         var brand = ReadBrandConfig();
@@ -186,17 +210,17 @@ public class VideoCreationService(IConfiguration config)
 
                         if (scene.IsVideoSource)
                             ffmpegArgs =
-                                $"-y -stream_loop -1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -i \"{brand.LogoPath}\" " +
+                                $"-y -fflags +genpts -avoid_negative_ts make_zero -stream_loop -1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -i \"{brand.LogoPath}\" " +
                                 $"-filter_complex \"{filterComplex}\" " +
                                 $"-map [outv] -map 1:a:0 " +
-                                $"-c:v libx264 -preset ultrafast -c:a aac -b:a 128k " +
+                                $"-af \"aresample=async=1:first_pts=0\" -c:v libx264 -preset ultrafast -c:a pcm_s16le -muxpreload 0 -muxdelay 0 " +
                                 $"-pix_fmt yuv420p {durationArg} \"{clipPath}\"";
                         else
                             ffmpegArgs =
                                 $"-y -framerate 25 -loop 1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -i \"{brand.LogoPath}\" " +
                                 $"-filter_complex \"{filterComplex}\" " +
                                 $"-map [outv] -map 1:a:0 " +
-                                $"-c:v libx264 -preset ultrafast -tune stillimage -c:a aac -b:a 128k " +
+                                $"-c:v libx264 -preset ultrafast -tune stillimage -c:a pcm_s16le " +
                                 $"-pix_fmt yuv420p -r 25 {durationArg} \"{clipPath}\"";
                     }
                     else
@@ -205,15 +229,15 @@ public class VideoCreationService(IConfiguration config)
                         var vf = BuildVideoFilter(scene, fontPath, audioDuration, i, brand, videoMode);
                         if (scene.IsVideoSource)
                             ffmpegArgs =
-                                $"-y -stream_loop -1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" " +
+                                $"-y -fflags +genpts -avoid_negative_ts make_zero -stream_loop -1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" " +
                                 $"-map 0:v:0 -map 1:a:0 " +
-                                $"-c:v libx264 -preset ultrafast -c:a aac -b:a 128k " +
+                                $"-af \"aresample=async=1:first_pts=0\" -c:v libx264 -preset ultrafast -c:a pcm_s16le -muxpreload 0 -muxdelay 0 " +
                                 $"-vf \"{vf}\" -pix_fmt yuv420p {durationArg} \"{clipPath}\"";
                         else
                             ffmpegArgs =
                                 $"-y -framerate 25 -loop 1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" " +
                                 $"-map 0:v:0 -map 1:a:0 " +
-                                $"-c:v libx264 -preset ultrafast -tune stillimage -c:a aac -b:a 128k " +
+                                $"-c:v libx264 -preset ultrafast -tune stillimage -c:a pcm_s16le " +
                                 $"-vf \"{vf}\" -pix_fmt yuv420p -r 25 {durationArg} \"{clipPath}\"";
                     }
 
@@ -233,7 +257,8 @@ public class VideoCreationService(IConfiguration config)
             // Re-encode concat — normalises timestamps so every scene starts exactly on time
             await RunFfmpegAsync(
                 $"-y -f concat -safe 0 -i \"{concatListPath}\" " +
-                $"-c:v libx264 -preset veryfast -c:a aac -b:a 128k \"{outputPath}\""
+                $"-fflags +genpts -vsync cfr -af \"aresample=async=1:first_pts=0\" " +
+                $"-c:v libx264 -preset veryfast -c:a aac -b:a 128k -movflags +faststart \"{outputPath}\""
             );
 
             return outputPath;
@@ -518,7 +543,6 @@ public class VideoCreationService(IConfiguration config)
             const int wordsPerChunk = 5;
 
             var allWords    = scene.SubtitleText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var totalChunks = (int)Math.Ceiling(allWords.Length / (double)wordsPerChunk);
             var exactWords  = LoadSubsSidecar(scene.AudioPath);
 
             // Decide timing strategy:
@@ -531,10 +555,18 @@ public class VideoCreationService(IConfiguration config)
             var effectiveDur    = audioDuration > 0 ? audioDuration
                                 : subsDuration  > 0 ? subsDuration
                                 : allWords.Length * 0.38;
+            var exactTimeScale  = (audioDuration > 0 && subsDuration > 0)
+                ? audioDuration / subsDuration
+                : 1.0;
 
-            var chunks      = Enumerable.Range(0, totalChunks)
-                .Select(c => string.Join(" ", allWords.Skip(c * wordsPerChunk).Take(wordsPerChunk)))
-                .ToList();
+            var chunks = useExact
+                ? Enumerable.Range(0, (int)Math.Ceiling(exactWords.Count / (double)wordsPerChunk))
+                    .Select(c => string.Join(" ", exactWords.Skip(c * wordsPerChunk).Take(wordsPerChunk).Select(w => w.Word)))
+                    .ToList()
+                : Enumerable.Range(0, (int)Math.Ceiling(allWords.Length / (double)wordsPerChunk))
+                    .Select(c => string.Join(" ", allWords.Skip(c * wordsPerChunk).Take(wordsPerChunk)))
+                    .ToList();
+            var totalChunks = chunks.Count;
             var totalChars  = (double)chunks.Sum(ch => ch.Length);
             double elapsed  = 0;
 
@@ -548,8 +580,8 @@ public class VideoCreationService(IConfiguration config)
                     // but we guarded with the 90 % threshold above)
                     var exactChunk = exactWords.Skip(c * wordsPerChunk).Take(wordsPerChunk).ToList();
                     if (exactChunk.Count == 0) break;   // ran out of exact entries — stop here
-                    start = exactChunk[0].Start;
-                    end   = exactChunk[^1].End + 0.15;
+                    start = exactChunk[0].Start * exactTimeScale;
+                    end   = (exactChunk[^1].End + 0.15) * exactTimeScale;
                 }
                 else
                 {
