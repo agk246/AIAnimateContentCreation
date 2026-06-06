@@ -1,4 +1,9 @@
 using AIAnimateContentCreation.Models;
+using AIAnimateContentCreation.Agents.Video;
+using AIAnimateContentCreation.Agents.Content.Contracts;
+using AIAnimateContentCreation.Agents.Research.Contracts;
+using AIAnimateContentCreation.Agents.Scene.Contracts;
+using AIAnimateContentCreation.Agents.FactExtraction.Contracts;
 using AIAnimateContentCreation.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -6,8 +11,26 @@ namespace AIAnimateContentCreation.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class ContentController(ContentAiService openAiService, SceneAiService sceneAiService, VisionAiService visionAiService, ResearchAgentService researchAgent) : ControllerBase
+public class ContentController(
+    IContentAgent contentAgent,
+    ISceneAgent sceneAgent,
+    VisionAiService visionAiService,
+    IResearchAgent researchAgent,
+    IFactExtractionAgent factExtractionAgent) : ControllerBase
 {
+    private IActionResult? ValidateVideoMode(string? videoMode, string? videoRatio, out string normalizedMode)
+    {
+        if (!VideoFormatProfile.TryResolveMode(videoRatio, videoMode, out normalizedMode))
+        {
+            return BadRequest(new
+            {
+                error = $"Unsupported video ratio/mode. video_ratio allowed: {VideoFormatProfile.AllowedRatiosMessage}. video_mode allowed: {VideoFormatProfile.AllowedValuesMessage}."
+            });
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Step 1 of the Content Only two-step flow.
     /// Returns plain readable educational prose for user review — no scene breakdown.
@@ -18,15 +41,17 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
     {
         if (string.IsNullOrWhiteSpace(request.Topic))
             return BadRequest(new { error = "Topic is required." });
+        var videoModeValidation = ValidateVideoMode(request.VideoMode, request.VideoRatio, out var normalizedVideoMode);
+        if (videoModeValidation is not null) return videoModeValidation;
 
-        var rawContent = await openAiService.GenerateRawContentAsync(
+        var rawContent = await contentAgent.GenerateRawContentAsync(
             request.Topic,
             request.ContentTone     ?? "educational",
             request.Language        ?? "english",
             string.IsNullOrWhiteSpace(request.CustomResearchContext) ? null : request.CustomResearchContext,
             request.SceneCount,
             request.TargetDurationSecs,
-            request.VideoMode       ?? "short");
+            normalizedVideoMode);
 
         return Ok(new { topic = request.Topic, raw_content = rawContent });
     }
@@ -41,7 +66,7 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
         if (string.IsNullOrWhiteSpace(request.Topic) || string.IsNullOrWhiteSpace(request.UserMessage))
             return BadRequest(new { error = "Topic and user_message are required." });
 
-        var reply = await openAiService.ChatRefineAsync(
+        var reply = await contentAgent.ChatRefineAsync(
             request.Topic,
             request.CurrentContent,
             request.History,
@@ -58,8 +83,9 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
         if (string.IsNullOrWhiteSpace(request.Content))
             return BadRequest(new { error = "Content is required." });
 
-        var keyPoints = await sceneAiService.ExtractKeyPointsAsync(request.Topic, request.Content);
-        return Ok(new ExtractKeyPointsResponse(keyPoints));
+        var result = await sceneAgent.ExtractKeyPointsAsync(
+            new SceneExtractKeyPointsRequest(request.Topic, request.Content));
+        return Ok(new ExtractKeyPointsResponse(result.KeyPoints));
     }
 
     [HttpPost("generate-outline")]
@@ -68,10 +94,14 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
         if (string.IsNullOrWhiteSpace(request.Topic) || string.IsNullOrWhiteSpace(request.Content))
             return BadRequest(new { error = "Topic and content are required." });
 
-        var outline = await sceneAiService.GenerateOutlineAsync(
-            request.Topic, request.Content, request.SelectedKeyPoints, request.Template);
+        var result = await sceneAgent.GenerateOutlineAsync(
+            new SceneGenerateOutlineRequest(
+                request.Topic,
+                request.Content,
+                request.SelectedKeyPoints,
+                request.Template));
 
-        return Ok(new GenerateOutlineResponse(outline));
+        return Ok(new GenerateOutlineResponse(result.Outline));
     }
 
     /// <summary>
@@ -93,12 +123,13 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
             $"═══ APPROVED CONTENT ═══\n{request.Content}\n═══ END ═══\n\n" +
             scenePlan.ToString();
 
-        var result = await openAiService.GenerateAsync(
+        var result = await contentAgent.GenerateAsync(
             request.Topic,
             sceneCount:        request.Outline.Count,
             contentTone:       request.ContentTone,
             language:          request.Language,
             researchContext:   context,
+            verifiedPayload:   null,
             imageModel:        request.ImageModel);
 
         return Ok(new ContentOnlyGenerateResponse
@@ -117,10 +148,14 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
         if (string.IsNullOrWhiteSpace(request.CurrentNarration) || string.IsNullOrWhiteSpace(request.UserMessage))
             return BadRequest(new { error = "current_narration and user_message are required." });
 
-        var (narration, visual) = await sceneAiService.RefineSceneAsync(
-            request.Topic, request.Role, request.CurrentNarration, request.UserMessage);
+        var result = await sceneAgent.RefineSceneAsync(
+            new SceneRefineSceneRequest(
+                request.Topic,
+                request.Role,
+                request.CurrentNarration,
+                request.UserMessage));
 
-        return Ok(new RefineSceneResponse(narration, visual));
+        return Ok(new RefineSceneResponse(result.Narration, result.VisualDescription));
     }
 
     [HttpPost("generate")]
@@ -128,6 +163,8 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
     {
         if (string.IsNullOrWhiteSpace(request.Topic))
             return BadRequest(new { error = "Topic is required." });
+        var videoModeValidation = ValidateVideoMode(request.VideoMode, request.VideoRatio, out _);
+        if (videoModeValidation is not null) return videoModeValidation;
 
         var researchContext = string.IsNullOrWhiteSpace(request.CustomResearchContext)
             ? null
@@ -137,13 +174,14 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
               ═══ END CONTEXT ═══
               """;
 
-        var result = await openAiService.GenerateAsync(
+        var result = await contentAgent.GenerateAsync(
             request.Topic,
-            request.SceneCount,
-            request.ContentTone,
-            request.Language,
-            researchContext,
-            request.ImageModel);
+            sceneCount: request.SceneCount,
+            contentTone: request.ContentTone,
+            language: request.Language,
+            researchContext: researchContext,
+            verifiedPayload: null,
+            imageModel: request.ImageModel);
         return Ok(result);
     }
 
@@ -152,6 +190,8 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
     {
         if (string.IsNullOrWhiteSpace(request.Topic))
             return BadRequest(new { error = "Topic is required." });
+        var videoModeValidation = ValidateVideoMode(request.VideoMode, request.VideoRatio, out _);
+        if (videoModeValidation is not null) return videoModeValidation;
 
         var research = request.UseResearch
             ? await researchAgent.ResearchAsync(request.Topic)
@@ -171,13 +211,18 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
               ═══ END CONTEXT ═══
               """;
 
-        var result = await openAiService.GenerateAsync(
+        var verifiedPayload = string.Equals(request.ContentTone, "news", StringComparison.OrdinalIgnoreCase)
+            ? factExtractionAgent.Extract(request.Topic, wrappedContext).VerifiedPayload
+            : null;
+
+        var result = await contentAgent.GenerateAsync(
             request.Topic,
-            request.SceneCount,
-            request.ContentTone,
-            request.Language,
-            wrappedContext,
-            request.ImageModel);
+            sceneCount: request.SceneCount,
+            contentTone: request.ContentTone,
+            language: request.Language,
+            researchContext: wrappedContext,
+            verifiedPayload: verifiedPayload,
+            imageModel: request.ImageModel);
 
         return Ok(new ContentOnlyGenerateResponse
         {
@@ -234,13 +279,14 @@ public class ContentController(ContentAiService openAiService, SceneAiService sc
             """;
 
         // Step 3: Generate script grounded in the image context
-        var result = await openAiService.GenerateAsync(
+        var result = await contentAgent.GenerateAsync(
             analysis.Topic,
-            sceneCount,
-            contentTone,
-            language,
-            researchContext,
-            imageModel);
+            sceneCount: sceneCount,
+            contentTone: contentTone,
+            language: language,
+            researchContext: researchContext,
+            verifiedPayload: null,
+            imageModel: imageModel);
 
         return Ok(new { analysis, script = result });
     }

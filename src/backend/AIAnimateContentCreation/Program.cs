@@ -1,16 +1,48 @@
 using AIAnimateContentCreation.Data;
+using AIAnimateContentCreation.Agents.Content;
+using AIAnimateContentCreation.Agents.Content.Contracts;
+using AIAnimateContentCreation.Agents.Scene;
+using AIAnimateContentCreation.Agents.Scene.Contracts;
+using AIAnimateContentCreation.Agents.Research;
+using AIAnimateContentCreation.Agents.Research.Contracts;
+using AIAnimateContentCreation.Agents.Video;
+using AIAnimateContentCreation.Agents.Video.Contracts;
+using AIAnimateContentCreation.Agents.Publishing;
+using AIAnimateContentCreation.Agents.Publishing.Contracts;
+using AIAnimateContentCreation.Agents.Narration;
+using AIAnimateContentCreation.Agents.Narration.Contracts;
+using AIAnimateContentCreation.Agents.Audio;
+using AIAnimateContentCreation.Agents.Audio.Contracts;
+using AIAnimateContentCreation.Agents.Pipeline;
+using AIAnimateContentCreation.Agents.Pipeline.Contracts;
+using AIAnimateContentCreation.Agents.Pipeline.Stages;
+using AIAnimateContentCreation.Agents.Pipeline.Stages.Narration;
+using AIAnimateContentCreation.Agents.Pipeline.Stages.Visual;
+using AIAnimateContentCreation.Agents.Image;
+using AIAnimateContentCreation.Agents.Image.Contracts;
+using AIAnimateContentCreation.Agents.Image.Providers;
+using AIAnimateContentCreation.Agents.VisualStoryboard;
+using AIAnimateContentCreation.Agents.VisualStoryboard.Contracts;
+using AIAnimateContentCreation.Agents.VisualEntity;
+using AIAnimateContentCreation.Agents.VisualEntity.Contracts;
+using AIAnimateContentCreation.Agents.StockQuery;
+using AIAnimateContentCreation.Agents.StockQuery.Contracts;
+using AIAnimateContentCreation.Agents.FactExtraction;
+using AIAnimateContentCreation.Agents.FactExtraction.Contracts;
+using AIAnimateContentCreation.Agents.FactVerification;
+using AIAnimateContentCreation.Agents.FactVerification.Contracts;
+using AIAnimateContentCreation.Agents.RagResearch;
+using AIAnimateContentCreation.Agents.RagResearch.Contracts;
+using AIAnimateContentCreation.Agents.FactChecker;
+using AIAnimateContentCreation.Agents.FactChecker.Contracts;
 using AIAnimateContentCreation.Services;
-using AIAnimateContentCreation.Services.Images;
-using AIAnimateContentCreation.Services.Images.Providers;
-using AIAnimateContentCreation.Services.Videos.Providers;
-using AIAnimateContentCreation.Services.Narration;
-using AIAnimateContentCreation.Services.Pipeline;
+using AIAnimateContentCreation.Services.YouTube;
+using AIAnimateContentCreation.Services.Instagram;
+using AIAnimateContentCreation.Services.Facebook;
+using AIAnimateContentCreation.Agents.Video.Providers;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Configuration
-    .AddJsonFile("appsettings.Development.json", optional: true, reloadOnChange: true)
-    .AddJsonFile("appsettings.Developement.json", optional: true, reloadOnChange: true);
 
 static string? GetValidSecret(params string?[] candidates)
 {
@@ -62,7 +94,38 @@ builder.Services.AddHttpClient("Research", c =>
     c.Timeout = TimeSpan.FromSeconds(8);
     c.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
 });
-builder.Services.AddScoped<ResearchAgentService>();
+// ── Core services ───────────────────────────────────────────────────────────────
+// Agents 
+builder.Services.AddScoped<IResearchAgent, ResearchAgentService>();
+builder.Services.AddScoped<IResearchNewsProcessor, ResearchNewsProcessor>();
+builder.Services.AddScoped<IResearchNewsSourcesClient, ResearchNewsSourcesClient>();
+builder.Services.AddScoped<IResearchFactSourcesClient, ResearchFactSourcesClient>();
+builder.Services.AddScoped<IContentAgent, ContentAgentService>();
+builder.Services.AddScoped<ContentPromptTemplateLoader>();
+builder.Services.AddScoped<IContentModelClient, ContentModelClient>();
+builder.Services.AddScoped<ISceneAgent, SceneAgentService>();
+builder.Services.AddScoped<ISceneModelClient, SceneModelClient>();
+builder.Services.AddScoped<ScenePromptTemplateLoader>();
+builder.Services.AddScoped<IScenePromptBuilder, ScenePromptBuilder>();
+builder.Services.AddScoped<ISceneResponseParser, SceneResponseParser>();
+builder.Services.AddScoped<IVideoAgent, VideoAgentService>();
+builder.Services.AddScoped<INarrationAgent, NarrationAgentService>();
+builder.Services.AddScoped<INarrationTtsClient, NarrationTtsClient>();
+builder.Services.AddScoped<IAudioAgent, AudioAgentService>();
+builder.Services.AddScoped<IPipelineAgent, PipelineAgentService>();
+builder.Services.AddScoped<IVisualStoryboardAgent, VisualStoryboardAgentService>();
+builder.Services.AddScoped<IVisualEntityAgent, VisualEntityAgentService>();
+builder.Services.AddScoped<IStockQueryAgent, StockQueryAgentService>();
+builder.Services.AddScoped<IFactExtractionAgent, FactExtractionAgentService>();
+builder.Services.AddScoped<IFactVerificationAgent, FactVerificationAgentService>();
+builder.Services.AddScoped<IRagResearchAgent, RagResearchAgentService>();
+builder.Services.AddScoped<IFactCheckerAgent, FactCheckerAgentService>();
+builder.Services.AddScoped<IVideoToolResolver, VideoToolResolver>();
+builder.Services.AddScoped<IAudioTimingReader, AudioTimingReader>();
+builder.Services.AddScoped<IVideoFilterBuilder, VideoFilterBuilder>();
+builder.Services.AddScoped<IPublishingAgent, PublishingAgentService>();
+builder.Services.AddScoped<ISocialTokenStore, SocialTokenStore>();
+builder.Services.AddScoped<IMetaVideoTranscodeService, MetaVideoTranscodeService>();
 builder.Services.AddScoped<NewsFactExtractionService>();
 builder.Services.AddScoped<NewsFactValidationService>();
 builder.Services.AddScoped<ContentAiService>();
@@ -83,16 +146,26 @@ builder.Services.AddScoped<OpenAiImageProvider>();
 builder.Services.AddScoped<PexelsVideoProvider>();
 builder.Services.AddScoped<PixabayVideoProvider>();
 builder.Services.AddScoped<VideoAssetGenerationService>();
-builder.Services.AddScoped<ImageGenerationService>();
-builder.Services.AddScoped<SceneImageOrchestrator>();
+builder.Services.AddScoped<IImageAgent, ImageAgentService>();
 builder.Services.AddScoped<EdgeTtsService>();
 builder.Services.AddScoped<NarrationChunkerService>();
 builder.Services.AddScoped<AudioEnhancementService>();
 builder.Services.AddScoped<AudioMergeService>();
-builder.Services.AddScoped<VoiceNarrationService>();
 builder.Services.AddScoped<VideoCreationService>();
 builder.Services.AddScoped<SceneValidationService>();
 builder.Services.AddScoped<YouTubeService>();
+builder.Services.AddScoped<IYouTubeAuthClient, YouTubeAuthClient>();
+builder.Services.AddScoped<IYouTubeStatusClient, YouTubeStatusClient>();
+builder.Services.AddScoped<IYouTubeUploadClient, YouTubeUploadClient>();
+builder.Services.AddScoped<IYouTubeService, YouTubeService>();
+builder.Services.AddScoped<IInstagramAuthClient, InstagramAuthClient>();
+builder.Services.AddScoped<IInstagramStatusClient, InstagramStatusClient>();
+builder.Services.AddScoped<IInstagramUploadClient, InstagramUploadClient>();
+builder.Services.AddScoped<IInstagramService, InstagramService>();
+builder.Services.AddScoped<IFacebookAuthClient, FacebookAuthClient>();
+builder.Services.AddScoped<IFacebookStatusClient, FacebookStatusClient>();
+builder.Services.AddScoped<IFacebookUploadClient, FacebookUploadClient>();
+builder.Services.AddScoped<IFacebookService, FacebookService>();
 builder.Services.AddScoped<InstagramService>();
 builder.Services.AddScoped<FacebookService>();
 builder.Services.AddSingleton<ImageSessionStore>();
@@ -107,8 +180,20 @@ builder.Services.AddScoped<IntentAnalyzerService>();
 builder.Services.AddScoped<ScenePlannerService>();
 builder.Services.AddScoped<NarrationWriterService>();
 builder.Services.AddScoped<VisualDirectorService>();
+builder.Services.AddScoped<IScenePlannerStage, ScenePlannerService>();
+builder.Services.AddScoped<INarrationWriterStage, NarrationWriterService>();
+builder.Services.AddScoped<IVisualDirectorStage, VisualDirectorService>();
+builder.Services.AddScoped<IVisualPromptStrategy, VisualPromptStrategy>();
+builder.Services.AddScoped<IVisualDiagramBuilder, VisualDiagramBuilder>();
+builder.Services.AddScoped<INarrationPromptBuilder, NarrationPromptBuilder>();
+builder.Services.AddScoped<INarrationResponseParser, NarrationResponseParser>();
+builder.Services.AddScoped<INarrationExpansionClient, NarrationExpansionClient>();
+builder.Services.AddScoped<NarrationPromptTemplateLoader>();
 builder.Services.AddScoped<SceneAccuracyCheckService>();
 builder.Services.AddScoped<QualityAnalyzerService>();
+builder.Services.AddScoped<IPipelineResearchStage, PipelineResearchStage>();
+builder.Services.AddScoped<IPipelineFinalizationStage, PipelineFinalizationStage>();
+builder.Services.AddScoped<IPipelinePostQualityStage, PipelinePostQualityStage>();
 builder.Services.AddScoped<ShortVideoPipeline>();
 builder.Services.AddScoped<LongVideoPipeline>();
 builder.Services.AddScoped<VideoPipelineOrchestrator>();
@@ -140,6 +225,11 @@ if (!app.Environment.IsDevelopment())
 // ── SQLite schema bootstrap ───────────────────────────────────────────────────
 using (var scope = app.Services.CreateScope())
 {
+    // Fail fast if prompt templates were edited incorrectly (missing files/placeholders).
+    scope.ServiceProvider.GetRequiredService<ContentPromptTemplateLoader>().ValidateTemplates();
+    scope.ServiceProvider.GetRequiredService<ScenePromptTemplateLoader>().ValidateTemplates();
+    scope.ServiceProvider.GetRequiredService<NarrationPromptTemplateLoader>().ValidateTemplates();
+
     var db = scope.ServiceProvider.GetRequiredService<NewsDbContext>();
     db.Database.EnsureCreated();
 
@@ -170,6 +260,19 @@ using (var scope = app.Services.CreateScope())
             "Tags"        TEXT    NOT NULL DEFAULT '',
             "FetchedAt"   TEXT    NOT NULL DEFAULT ''
         );
+
+        CREATE TABLE IF NOT EXISTS "RagChunks" (
+            "Id"          INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+            "Url"         TEXT    NOT NULL DEFAULT '',
+            "SourceTitle" TEXT    NOT NULL DEFAULT '',
+            "ChunkIndex"  INTEGER NOT NULL DEFAULT 0,
+            "ChunkText"   TEXT    NOT NULL DEFAULT '',
+            "ChunkHash"   TEXT    NOT NULL DEFAULT '',
+            "EmbeddingJson" TEXT  NOT NULL DEFAULT '',
+            "CreatedAt"   TEXT    NOT NULL DEFAULT ''
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS "IX_RagChunks_Url_ChunkIndex" ON "RagChunks" ("Url", "ChunkIndex");
+        CREATE INDEX IF NOT EXISTS "IX_RagChunks_ChunkHash" ON "RagChunks" ("ChunkHash");
     """);
 
     // Seed the 21 default RSS feeds if the table is empty
@@ -215,3 +318,5 @@ app.UseCors("AllowAngular");
 app.UseAuthorization();
 app.MapControllers();
 app.Run();
+
+
