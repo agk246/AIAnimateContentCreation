@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
-using AIAnimateContentCreation.Services.Videos;
-using AIAnimateContentCreation.Services.Videos.Providers;
+using AIAnimateContentCreation.Agents.Video.Contracts;
+using AIAnimateContentCreation.Agents.Video.Providers;
 
 namespace AIAnimateContentCreation.Services;
 
@@ -40,6 +40,13 @@ public class VideoAssetGenerationService(
             try
             {
                 var bytes = await provider.FetchAsync(request);
+                if (bytes.Length == 0)
+                    throw new InvalidOperationException($"{provider.Name} returned an empty video payload.");
+
+                var outputDir = Path.GetDirectoryName(outputPath);
+                if (!string.IsNullOrWhiteSpace(outputDir))
+                    Directory.CreateDirectory(outputDir);
+
                 await File.WriteAllBytesAsync(outputPath, bytes);
                 await cache.SaveAsync(cachePath, bytes);
                 return outputPath;

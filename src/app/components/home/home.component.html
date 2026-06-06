@@ -201,6 +201,23 @@
           </div>
         </div>
 
+        <!-- Screen ratio -->
+        <div>
+          <p class="text-xs font-semibold text-white/50 uppercase tracking-wider mb-3">Screen Ratio</p>
+          <div class="grid grid-cols-2 gap-3 mb-6">
+            @for (r of videoRatios; track r.value) {
+              <button (click)="selectedVideoRatio.set(r.value)"
+                class="rounded-xl border px-4 py-3 text-left transition-all"
+                [class]="selectedVideoRatio() === r.value
+                  ? 'bg-violet-600/20 border-violet-500/50'
+                  : 'bg-white/5 border-white/10 hover:border-white/25'">
+                <div class="text-sm font-semibold" [class]="selectedVideoRatio() === r.value ? 'text-violet-300' : 'text-white'">{{ r.value }}</div>
+                <div class="text-xs text-white/35 mt-1">{{ r.label }}</div>
+              </button>
+            }
+          </div>
+        </div>
+
         <!-- Scene count -->
         <div>
           <p class="text-xs font-semibold text-white/50 uppercase tracking-wider mb-3">🎬 Number of Scenes</p>
@@ -281,6 +298,8 @@
       <span>⏱️ <span class="text-white/60">{{ selectedDurationSecs() / 60 }} min</span></span>
       <span class="text-white/20">·</span>
       <span>🌐 <span class="text-white/60">{{ selectedLanguage() }}</span></span>
+      <span class="text-white/20">·</span>
+      <span>📐 <span class="text-white/60">{{ selectedVideoRatio() }}</span></span>
     </div>
 
     <!-- News browser trigger -->
@@ -1227,6 +1246,12 @@
               <span class="absolute top-2 left-2 bg-black/60 text-white/80 text-[10px] font-semibold px-2 py-0.5 rounded-full">
                 {{ scene.role }}
               </span>
+              <span
+                class="absolute top-2 bg-cyan-500/20 text-cyan-200 text-[9px] font-semibold px-2 py-0.5 rounded-full border border-cyan-300/30"
+                [class.right-10]="scene.has_diagram"
+                [class.right-2]="!scene.has_diagram">
+                {{ (scene.scene_category || 'ai') | titlecase }}
+              </span>
               @if (scene.has_diagram) {
                 <span class="absolute top-2 right-2 bg-purple-500/70 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">◈</span>
               }
@@ -1272,6 +1297,26 @@
               <p class="text-[11px] text-white/70 leading-relaxed font-medium">
                 {{ scene.narration }}
               </p>
+              <div class="mt-2 pt-2 border-t border-white/10">
+                <p class="text-[9px] uppercase tracking-wide text-white/35 font-semibold">Stock Query</p>
+                <p class="text-[10px] text-cyan-200/80 leading-relaxed break-words">
+                  {{ scene.stock_search_query || 'N/A' }}
+                </p>
+                <div class="mt-1 flex items-center gap-2 text-[9px]">
+                  <span class="text-white/45">VO: {{ scene.visible_object_count ?? 0 }}</span>
+                  <span class="text-white/45">AW: {{ scene.abstract_word_count ?? 0 }}</span>
+                  <span
+                    class="px-1.5 py-0.5 rounded border"
+                    [class.text-emerald-200]="scene.is_searchable"
+                    [class.border-emerald-300/40]="scene.is_searchable"
+                    [class.bg-emerald-500/10]="scene.is_searchable"
+                    [class.text-rose-200]="!scene.is_searchable"
+                    [class.border-rose-300/40]="!scene.is_searchable"
+                    [class.bg-rose-500/10]="!scene.is_searchable">
+                    {{ scene.is_searchable ? 'Searchable' : 'Weak Query' }}
+                  </span>
+                </div>
+              </div>
             </div>
 
             <!-- Action row -->

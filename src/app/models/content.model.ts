@@ -104,6 +104,7 @@ export interface ContentRequest {
   newsVisualStyle?: 'editorial-realistic' | 'studio-explainer';
   language?: string;
   videoMode?: 'short' | 'full_explainer';
+  videoRatio?: '9:16' | '16:9' | '1:1' | '3:4';
   targetDurationSecs?: number;
   useResearch?: boolean;
   customResearchContext?: string;
@@ -219,6 +220,7 @@ export interface PrepareFromContentRequest {
   language?:        string;
   image_model?:     string;
   video_mode?:      'short' | 'full_explainer';
+  video_ratio?:     '9:16' | '16:9' | '1:1' | '3:4';
   content_tone?:    string;
   news_visual_style?: 'editorial-realistic' | 'studio-explainer';
   source_news_url?: string;
@@ -236,6 +238,8 @@ export interface LatestSessionResponse {
   scenes: ScenePreview[];
   video_url?: string | null;
   scene_image_urls: string[];
+  video_mode?: 'short' | 'full_explainer' | 'instagram_feed' | 'portrait_3x4';
+  video_ratio?: '9:16' | '16:9' | '1:1' | '3:4';
   research_context?: string;
   research_sources?: string[];
   research_facts_found?: number;
@@ -251,6 +255,11 @@ export interface ScenePreview {
   is_reference_image?: boolean;
   image_model?: string;
   scene_display_text?: string;
+  stock_search_query?: string;
+  scene_category?: string;
+  visible_object_count?: number;
+  abstract_word_count?: number;
+  is_searchable?: boolean;
 }
 
 export interface SceneAccuracyCheck {
@@ -258,6 +267,12 @@ export interface SceneAccuracyCheck {
   isAccurate: boolean;
   issue: string;
   suggestedFix: string;
+}
+
+export interface SceneClaimCheck {
+  scene: number;
+  claim: string;
+  supportedByResearch: boolean;
 }
 
 export interface PrepareResponse {
@@ -274,6 +289,8 @@ export interface PrepareResponse {
   quality_score?: number;
   quality_passed?: boolean;
   pipeline_log?: string[];
+  fact_verification_flags?: string[];
+  scene_claim_checks?: SceneClaimCheck[];
   research_used:        boolean;
   research_facts_found: number;
   research_sources:     string[];

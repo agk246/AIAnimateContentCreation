@@ -77,6 +77,13 @@ public class Scene
     [JsonPropertyName("visual_description")]
     public string VisualDescription { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Explicit visual instruction aligned to narration.
+    /// Kept separate from visual_description so downstream asset builders can reason on intent directly.
+    /// </summary>
+    [JsonPropertyName("visual_intent")]
+    public string VisualIntent { get; set; } = string.Empty;
+
     [JsonPropertyName("stock_search_query")]
     public string StockSearchQuery { get; set; } = string.Empty;
 

@@ -1,5 +1,5 @@
 using AIAnimateContentCreation.Models;
-using AIAnimateContentCreation.Services;
+using AIAnimateContentCreation.Agents.Publishing.Contracts;
 using Microsoft.AspNetCore.Mvc;
 
 namespace AIAnimateContentCreation.Controllers;
@@ -7,14 +7,14 @@ namespace AIAnimateContentCreation.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 public class FacebookController(
-    FacebookService facebook,
+    IPublishingAgent publishingAgent,
     IWebHostEnvironment env,
     ILogger<FacebookController> logger) : ControllerBase
 {
     [HttpGet("auth-url")]
     public IActionResult GetAuthUrl()
     {
-        try { return Ok(new { url = facebook.GetAuthUrl() }); }
+        try { return Ok(new { url = publishingAgent.GetFacebookAuthUrlDto().Url }); }
         catch (Exception ex) { return BadRequest(new { error = ex.Message }); }
     }
 
@@ -38,7 +38,7 @@ public class FacebookController(
         try
         {
             logger.LogInformation("[Facebook] OAuth callback — exchanging code.");
-            var tokens = await facebook.ExchangeCodeAsync(code);
+            var tokens = await publishingAgent.ConnectFacebookAsync(new PublishingConnectFacebookRequest(code));
             script = $"window.opener?.postMessage({{facebook:'connected',pageName:{System.Text.Json.JsonSerializer.Serialize(tokens.PageName)}}}, '*');";
             return Content(HtmlPage("Connected!",
                 $"<p>✅ Connected to <strong>{tokens.PageName}</strong>. This tab will close.</p>",
@@ -56,11 +56,11 @@ public class FacebookController(
     [HttpGet("status")]
     public IActionResult Status()
     {
-        var tokens = facebook.LoadTokens();
+        var pageName = publishingAgent.GetFacebookPageNameOrDefault();
         return Ok(new FacebookStatus
         {
-            Connected = tokens != null,
-            PageName  = tokens?.PageName ?? string.Empty,
+            Connected = !string.IsNullOrWhiteSpace(pageName),
+            PageName  = pageName,
         });
     }
 
@@ -77,11 +77,12 @@ public class FacebookController(
 
         try
         {
-            var result = await facebook.UploadVideoAsync(
-                videoPath,
-                request.Title,
-                request.Description,
-                request.Hashtags);
+            var result = await publishingAgent.PublishFacebookVideoAsync(
+                new PublishingFacebookUploadRequest(
+                    videoPath,
+                    request.Title,
+                    request.Description,
+                    request.Hashtags));
 
             return Ok(result);
         }
@@ -103,7 +104,7 @@ public class FacebookController(
     [HttpPost("disconnect")]
     public IActionResult Disconnect()
     {
-        facebook.Disconnect();
+        publishingAgent.DisconnectFacebook();
         return Ok(new { disconnected = true });
     }
 
