@@ -56,6 +56,17 @@ public class SceneValidationService(ILogger<SceneValidationService> logger)
         "Takeaways", "Next Step", "CTA",
     };
 
+    private static readonly HashSet<string> AbstractPromptWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "concept", "abstract", "metaphor", "vibe", "mood", "essence", "idea", "symbolic"
+    };
+
+    private static readonly HashSet<string> ConcreteVisualWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "developer","code","editor","json","api","server","datacenter","database","monitor","laptop",
+        "whiteboard","classroom","meeting","office","phone","screen","keyboard","terminal","cloud"
+    };
+
     // ── Public API ────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -94,8 +105,11 @@ public class SceneValidationService(ILogger<SceneValidationService> logger)
             ValidateForbiddenPhrases(scene, i, warnings);
             ValidateDiagram(scene, i, warnings);
             ValidateVisualDescription(scene, i, warnings);
+            ValidateVisualIntent(scene, i, warnings);
             ValidateRoleNarrationFit(scene, i, warnings);
             ValidateStockQuery(scene, i, warnings);
+            ValidateStockQueryConcrete(scene, i, warnings);
+            ValidateAiPromptAbstraction(scene, i, warnings);
             ValidateKnowledgeCompression(scene, i, warnings);
         }
 
@@ -227,6 +241,25 @@ public class SceneValidationService(ILogger<SceneValidationService> logger)
         }
     }
 
+    private static void ValidateVisualIntent(Scene scene, int i, List<SceneValidationWarning> w)
+    {
+        var intent = string.IsNullOrWhiteSpace(scene.VisualIntent) ? scene.VisualDescription : scene.VisualIntent;
+        if (string.IsNullOrWhiteSpace(intent))
+        {
+            w.Add(new(i, "NO_VISUAL_INTENT",
+                $"Scene {i + 1} ({scene.Role}): visual_intent is empty."));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(scene.Narration)) return;
+        var overlap = OverlapScore(scene.Narration, intent);
+        if (overlap < 0.08)
+        {
+            w.Add(new(i, "VISUAL_INTENT_MISMATCH",
+                $"Scene {i + 1} ({scene.Role}): visual_intent appears weakly aligned to narration."));
+        }
+    }
+
     private static void ValidateStockQuery(Scene scene, int i, List<SceneValidationWarning> w)
     {
         // Diagram scenes don't need a stock query — they render locally
@@ -235,6 +268,34 @@ public class SceneValidationService(ILogger<SceneValidationService> logger)
         if (string.IsNullOrWhiteSpace(scene.StockSearchQuery) && string.IsNullOrWhiteSpace(scene.AiImagePrompt))
             w.Add(new(i, "MISSING_STOCK_QUERY",
                 $"Scene {i + 1} ({scene.Role}): both stock_search_query and ai_image_prompt are empty."));
+    }
+
+    private static void ValidateStockQueryConcrete(Scene scene, int i, List<SceneValidationWarning> w)
+    {
+        if (!string.IsNullOrWhiteSpace(scene.DiagramType)) return;
+        if (string.IsNullOrWhiteSpace(scene.StockSearchQuery)) return;
+
+        var queryWords = Tokenize(scene.StockSearchQuery);
+        if (queryWords.Count == 0) return;
+        var concreteHits = queryWords.Count(wd => ConcreteVisualWords.Contains(wd));
+        if (concreteHits == 0)
+        {
+            w.Add(new(i, "STOCK_QUERY_TOO_ABSTRACT",
+                $"Scene {i + 1} ({scene.Role}): stock_search_query lacks concrete visual objects."));
+        }
+    }
+
+    private static void ValidateAiPromptAbstraction(Scene scene, int i, List<SceneValidationWarning> w)
+    {
+        if (string.IsNullOrWhiteSpace(scene.AiImagePrompt)) return;
+        var promptWords = Tokenize(scene.AiImagePrompt);
+        var abstractHits = promptWords.Count(wd => AbstractPromptWords.Contains(wd));
+        var concreteHits = promptWords.Count(wd => ConcreteVisualWords.Contains(wd));
+        if (abstractHits >= 2 && concreteHits == 0)
+        {
+            w.Add(new(i, "AI_PROMPT_TOO_ABSTRACT",
+                $"Scene {i + 1} ({scene.Role}): ai_image_prompt is abstract and may generate weak visuals."));
+        }
     }
 
     private static void ValidateCtaExists(List<Scene> scenes, List<SceneValidationWarning> w)
@@ -300,4 +361,23 @@ public class SceneValidationService(ILogger<SceneValidationService> logger)
         string.IsNullOrWhiteSpace(text)
             ? 0
             : text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+
+    private static HashSet<string> Tokenize(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        return text
+            .Split([' ', ',', '.', ':', ';', '!', '?', '(', ')', '-', '/', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => t.Trim().ToLowerInvariant())
+            .Where(t => t.Length > 2)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static double OverlapScore(string a, string b)
+    {
+        var ta = Tokenize(a);
+        var tb = Tokenize(b);
+        if (ta.Count == 0 || tb.Count == 0) return 0;
+        var overlap = ta.Intersect(tb, StringComparer.OrdinalIgnoreCase).Count();
+        return overlap / (double)Math.Max(ta.Count, tb.Count);
+    }
 }

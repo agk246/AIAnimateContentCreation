@@ -106,6 +106,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   selectedSceneCount    = signal<number>(0);
   selectedLanguage      = signal<string>('english');
   selectedVideoMode     = signal<'short' | 'full_explainer'>('full_explainer');
+  selectedVideoRatio    = signal<'9:16' | '16:9' | '1:1' | '3:4'>('16:9');
   selectedDurationSecs  = signal<number>(480);
   useResearch           = signal<boolean>(true);
 
@@ -313,6 +314,12 @@ export class HomeComponent implements OnInit, OnDestroy {
     { label: '8 min', secs: 480 },
     { label: '10 min', secs: 600 },
   ];
+  readonly videoRatios = [
+    { label: '9:16 Instagram Shorts', value: '9:16' as const },
+    { label: '16:9 YouTube Long', value: '16:9' as const },
+    { label: '1:1 Instagram Feed', value: '1:1' as const },
+    { label: '3:4 Portrait Cards', value: '3:4' as const },
+  ];
 
   private stepTimer: ReturnType<typeof setTimeout> | null = null;
   private stepIndex = 0;
@@ -440,10 +447,12 @@ export class HomeComponent implements OnInit, OnDestroy {
 
     if (mode === 'short' && this.selectedDurationSecs() > 120) {
       this.selectedDurationSecs.set(60);
+      this.selectedVideoRatio.set('9:16');
     }
 
     if (mode === 'full_explainer' && this.selectedDurationSecs() < 480) {
       this.selectedDurationSecs.set(480);
+      this.selectedVideoRatio.set('16:9');
     }
   }
 
@@ -543,6 +552,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     form.append('imageModel', this.selectedPreset().imageModel);
     form.append('contentTone', this.selectedTone());
     form.append('videoMode', this.selectedVideoMode());
+    form.append('videoRatio', this.selectedVideoRatio());
     form.append('targetDurationSecs', this.selectedDurationSecs().toString());
     form.append('sceneCount', this.selectedSceneCount().toString());
     form.append('useResearch', this.useResearch() ? 'true' : 'false');
@@ -612,6 +622,23 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.brokenImages.set(new Set());
     this.addLog(`Scene plan ready: ${data.scenes.length} scenes (session ${data.session_id})`);
     this.addLog(`Scenes added: ${data.scenes.map(s => s.role).join(' -> ')}`);
+    if ((data.pipeline_log?.length ?? 0) > 0) {
+      this.addLog(`Pipeline: ${data.pipeline_log!.join(' | ')}`);
+    }
+    if ((data.fact_verification_flags?.length ?? 0) > 0) {
+      this.addLog(`Fact verification flags: ${data.fact_verification_flags!.join(', ')}`);
+    }
+    if ((data.scene_claim_checks?.length ?? 0) > 0) {
+      const unsupported = data.scene_claim_checks!.filter(c => !c.supportedByResearch).map(c => c.scene);
+      if (unsupported.length > 0) {
+        this.addLog(`Unsupported claims detected in scenes: ${unsupported.join(', ')} (auto-regenerated).`);
+      } else {
+        this.addLog('Scene claim checks: all scene claims are supported by research.');
+      }
+    }
+    if ((data.validation_warnings?.length ?? 0) > 0) {
+      this.addLog(`Validation warnings: ${data.validation_warnings!.map(w => w.code).join(', ')}`);
+    }
 
     if (options?.clearUrlGenerating) {
       this.urlGenerating.set('');
@@ -798,6 +825,7 @@ export class HomeComponent implements OnInit, OnDestroy {
           language:    this.selectedLanguage(),
           image_model: 'cinematic',
           video_mode:  this.selectedVideoMode(),
+          video_ratio: this.selectedVideoRatio(),
         }).subscribe({
           next: (prep) => {
             this.prepareResult.set(prep);
@@ -936,6 +964,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       contentTone:        this.selectedTone(),
       language:           this.selectedLanguage(),
       videoMode:          this.selectedVideoMode(),
+      videoRatio:         this.selectedVideoRatio(),
       targetDurationSecs: this.selectedDurationSecs(),
       useResearch:        this.useResearch(),
     }).subscribe({
@@ -1463,6 +1492,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       contentTone:          'news',
       language:             this.selectedLanguage(),
       videoMode:            'short',
+      videoRatio:           this.selectedVideoRatio(),
       targetDurationSecs:   50,
       useResearch:          false,
       customResearchContext: techContext,
@@ -1515,6 +1545,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       contentTone:          'news',
       language:             this.selectedLanguage(),
       videoMode:            this.selectedVideoMode(),
+      videoRatio:           this.selectedVideoRatio(),
       targetDurationSecs:   this.selectedDurationSecs(),
       useResearch:          false,
       customResearchContext: data.result.context,
@@ -1630,6 +1661,7 @@ export class HomeComponent implements OnInit, OnDestroy {
               contentTone:          'news',
               language:             this.selectedLanguage(),
               videoMode:            this.selectedVideoMode(),
+              videoRatio:           this.selectedVideoRatio(),
               targetDurationSecs:   this.selectedDurationSecs(),
               useResearch:          false,
               customResearchContext: context,
@@ -1863,6 +1895,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       contentTone:          this.selectedTone(),
       language:             this.selectedLanguage(),
       videoMode:            this.selectedVideoMode(),
+      videoRatio:           this.selectedVideoRatio(),
       targetDurationSecs:   this.selectedDurationSecs(),
       useResearch:          false,
       customResearchContext: ctx,
@@ -1919,6 +1952,7 @@ export class HomeComponent implements OnInit, OnDestroy {
           contentTone:          this.selectedTone(),
           language:             this.selectedLanguage(),
           videoMode:            this.selectedVideoMode(),
+          videoRatio:           this.selectedVideoRatio(),
           targetDurationSecs:   this.selectedDurationSecs(),
           useResearch:          false,
           customResearchContext: ctx,

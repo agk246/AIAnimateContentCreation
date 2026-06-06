@@ -1,0 +1,92 @@
+using System.Text.Json.Nodes;
+using AIAnimateContentCreation.Models.Pipeline;
+
+namespace AIAnimateContentCreation.Agents.Pipeline.Stages.Narration;
+
+/// <summary>
+/// Default narration response parser and expansion gate rules.
+/// </summary>
+public sealed class NarrationResponseParser : INarrationResponseParser
+{
+    public List<NarratedScene> ParseNarratedScenes(string json, ScenePlan plan)
+    {
+        try
+        {
+            var root = JsonNode.Parse(json);
+            var arr = root?["scenes"]?.AsArray()
+                      ?? throw new InvalidOperationException("Missing 'scenes' array in narration response.");
+
+            return arr.Select(node =>
+            {
+                var num = node?["scene_number"]?.GetValue<int>() ?? 0;
+                var role = node?["role"]?.GetValue<string>() ?? string.Empty;
+                var narr = node?["narration"]?.GetValue<string>() ?? string.Empty;
+                var viz = node?["visual_description"]?.GetValue<string>() ?? string.Empty;
+                var imagePrompt = node?["image_prompt"]?.GetValue<string>() ?? string.Empty;
+                var displayText = node?["scene_display_text"]?.GetValue<string>() ?? string.Empty;
+
+                var planned = plan.Scenes.FirstOrDefault(s => s.SceneNumber == num);
+
+                return new NarratedScene(
+                    SceneNumber: num,
+                    Role: string.IsNullOrWhiteSpace(role) ? planned?.Role ?? "Concept" : role,
+                    CoreIdea: planned?.CoreIdea ?? string.Empty,
+                    Narration: narr,
+                    VisualDescription: viz,
+                    PacingHint: planned?.PacingHint ?? "medium",
+                    ImagePrompt: imagePrompt,
+                    SceneDisplayText: displayText
+                );
+            }).OrderBy(s => s.SceneNumber).ToList();
+        }
+        catch
+        {
+            return plan.Scenes.Select(s => new NarratedScene(
+                SceneNumber: s.SceneNumber,
+                Role: s.Role,
+                CoreIdea: s.CoreIdea,
+                Narration: $"Narration for {s.Role} scene about {s.CoreIdea}",
+                VisualDescription: string.Empty,
+                PacingHint: s.PacingHint,
+                ImagePrompt: string.Empty)).ToList();
+        }
+    }
+
+    public bool NeedsLongFormExpansion(PipelineContext ctx, List<NarratedScene> scenes)
+    {
+        if (ctx.Intent?.TargetDurationSecs < 300 || ctx.Plan is null || scenes.Count == 0)
+            return false;
+
+        var plannedScenes = ctx.Plan.Scenes.ToDictionary(s => s.SceneNumber);
+        var actualWords = 0;
+        var targetWords = 0;
+        var underfilledScenes = 0;
+
+        foreach (var scene in scenes)
+        {
+            actualWords += WordCount(scene.Narration);
+
+            if (!plannedScenes.TryGetValue(scene.SceneNumber, out var planned))
+                continue;
+
+            targetWords += planned.TargetWordCount;
+
+            if (!scene.Role.Equals("CTA", StringComparison.OrdinalIgnoreCase) &&
+                WordCount(scene.Narration) < (int)(planned.TargetWordCount * 0.65))
+            {
+                underfilledScenes++;
+            }
+        }
+
+        if (targetWords == 0)
+            return false;
+
+        var coverage = actualWords / (double)targetWords;
+        return coverage < 0.72 || underfilledScenes >= Math.Max(2, scenes.Count / 3);
+    }
+
+    public int WordCount(string? text) =>
+        string.IsNullOrWhiteSpace(text)
+            ? 0
+            : text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+}

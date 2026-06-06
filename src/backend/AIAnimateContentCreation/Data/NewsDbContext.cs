@@ -49,11 +49,26 @@ public class FetchedNewsItem
     public DateTime FetchedAt   { get; set; } = DateTime.UtcNow;
 }
 
+// Cached RAG chunks + embeddings for article retrieval.
+public class RagChunkItem
+{
+    public int Id { get; set; }
+    public string Url { get; set; } = string.Empty;
+    public string SourceTitle { get; set; } = string.Empty;
+    public int ChunkIndex { get; set; }
+    public string ChunkText { get; set; } = string.Empty;
+    public string ChunkHash { get; set; } = string.Empty;
+    /// <summary>JSON-serialized float[] embedding.</summary>
+    public string EmbeddingJson { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
 public class NewsDbContext(DbContextOptions<NewsDbContext> options) : DbContext(options)
 {
     public DbSet<SavedNewsItem>   SavedNews   => Set<SavedNewsItem>();
     public DbSet<RssFeed>         RssFeeds    => Set<RssFeed>();
     public DbSet<FetchedNewsItem> FetchedNews => Set<FetchedNewsItem>();
+    public DbSet<RagChunkItem>    RagChunks   => Set<RagChunkItem>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -65,5 +80,11 @@ public class NewsDbContext(DbContextOptions<NewsDbContext> options) : DbContext(
 
         model.Entity<FetchedNewsItem>()
              .HasKey(n => n.Id);
+
+        model.Entity<RagChunkItem>()
+             .HasIndex(r => new { r.Url, r.ChunkIndex }).IsUnique();
+
+        model.Entity<RagChunkItem>()
+             .HasIndex(r => r.ChunkHash);
     }
 }

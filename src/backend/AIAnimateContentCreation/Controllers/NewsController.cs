@@ -1,4 +1,6 @@
 using AIAnimateContentCreation.Data;
+using AIAnimateContentCreation.Agents.Research.Contracts;
+using AIAnimateContentCreation.Agents.RagResearch.Contracts;
 using AIAnimateContentCreation.Models;
 using AIAnimateContentCreation.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -9,12 +11,31 @@ namespace AIAnimateContentCreation.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 public class NewsController(
-    ResearchAgentService researchAgent,
+    IResearchAgent researchAgent,
+    IRagResearchAgent ragResearchAgent,
     NewsDbContext db,
     VisionAiService visionAiService,
     NewsFactExtractionService factExtractor,
     NewsFactValidationService factValidator) : ControllerBase
 {
+    [HttpPost("rag/url")]
+    public async Task<IActionResult> RunUrlRag([FromBody] RagUrlRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Topic) || string.IsNullOrWhiteSpace(request.Url))
+            return BadRequest(new { error = "topic and url are required." });
+        var result = await ragResearchAgent.RunUrlRagAsync(request, ct);
+        return Ok(result);
+    }
+
+    [HttpPost("rag/topic")]
+    public async Task<IActionResult> RunTopicRag([FromBody] RagTopicRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Topic))
+            return BadRequest(new { error = "topic is required." });
+        var result = await ragResearchAgent.RunTopicRagAsync(request, ct);
+        return Ok(result);
+    }
+
     // ── Categorize + extract facts (structured context only) ──────────────────
 
     /// <summary>
@@ -61,7 +82,7 @@ public class NewsController(
 
     /// <summary>
     /// POST /api/news/deep-research
-    /// Runs an in-depth research pass on the given topic using ResearchAgentService.
+    /// Runs an in-depth research pass on the given topic using the Research agent.
     /// The agent searches multiple sources, collects facts, and returns a context summary
     /// plus a list of source URLs. Use this when you need rich background info, not just headlines.
     /// Body: { topic: string }
@@ -140,7 +161,7 @@ public class NewsController(
 
     /// <summary>
     /// GET /api/news/latest?topic=...
-    /// Fetches LIVE news articles from the internet for the given topic via ResearchAgentService.
+    /// Fetches LIVE news articles from the internet for the given topic via the Research agent.
     /// Default topic is "artificial intelligence" if omitted.
     /// Returns FetchNewsResponse: { articles, topic, fetchedAt }
     /// NOTE: this hits the internet in real time — it is not reading from the database.
@@ -291,9 +312,9 @@ public class NewsController(
             })
             .ToListAsync();
 
-        var deduped = ResearchAgentService.DeduplicateNewsItems(raw);
-        var recent = ResearchAgentService.FilterToTodayAndYesterday(deduped);
-        var items = ResearchAgentService.ScoreTrending(recent);
+        var deduped = researchAgent.DeduplicateNewsItems(raw);
+        var recent = researchAgent.FilterToTodayAndYesterday(deduped);
+        var items = researchAgent.ScoreTrending(recent);
 
         // Use the most recent FetchedAt timestamp from the table, or empty string if nothing is cached
         var fetchedAt = db.FetchedNews.Any()

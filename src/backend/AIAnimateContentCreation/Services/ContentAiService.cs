@@ -1,457 +1,51 @@
-using System.Net.Http.Headers;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
+using AIAnimateContentCreation.Agents.Content;
+using AIAnimateContentCreation.Agents.Content.Contracts;
+using AIAnimateContentCreation.Agents.FactExtraction.Contracts;
 using AIAnimateContentCreation.Models;
 
 namespace AIAnimateContentCreation.Services;
 
-public class ContentAiService(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<ContentAiService> logger)
+public class ContentAiService(
+    IConfiguration config,
+    ILogger<ContentAiService> logger,
+    IContentModelClient contentModelClient,
+    ContentPromptTemplateLoader contentPromptTemplateLoader)
 {
-    // ── System prompt: role toolbox + rules. No hardcoded scene count. ─────────
-    private const string SystemPrompt = """
-        You are a world-class educational scriptwriter (Kurzgesagt / Veritasium style).
-        Given a topic, tone, and scene count — pick the best scene roles and write a tight, surprising script.
-
-        ═══ NARRATION RULES ═══
-        - Tone: smart friend over coffee, NOT a textbook or lecture
-        - Sentence rhythm: alternate short (4-7 words) and medium (8-15 words)
-        - Active voice only: "AI finds patterns" not "Patterns are found by AI"
-        - FORBIDDEN words/phrases: "In today's world", "Have you ever wondered", "It is important to note", "In conclusion", "Dive into"
-        - No rhetorical questions — TTS reads them flat
-        - TTS-safe only: no symbols (#, &, %), no abbreviations (e.g., i.e.), no numbers as digits in narration
-        - Do NOT start consecutive sentences with the same word
-        - Every sentence must earn its place — cut filler ruthlessly
-
-        ═══ KNOWLEDGE COMPRESSION (most important rule) ═══
-        Every scene must teach EXACTLY ONE core idea.
-        - State the idea in the first sentence. Every other sentence in the scene exists ONLY to prove, illustrate, or anchor that one idea.
-        - If you find yourself writing about a second idea — STOP. Move it to its own scene or cut it.
-        - ONE idea per scene = faster retention, higher clarity, stronger virality.
-        - Test: cover the narration and ask "what is the single thing the viewer should remember from this scene?". If the answer is two things, rewrite.
-
-        ═══ SCENE ROLE TOOLBOX ═══
-        Choose from these roles to build the script. Each role has a purpose and target word count.
-
-        Hook        – Opening that stops the scroll. 25-30 words. ALWAYS scene 1. No questions.
-
-                      STEP 1 — EXTRACT: Before writing, pull ONE surprising, specific, concrete fact
-                      about THIS exact topic. That fact becomes the hook's foundation.
-                      Never write a generic template — the hook must be about THIS topic only.
-
-                      STEP 2 — PICK the format whose structure makes THAT fact most visceral:
-
-                        A) Authority reversal    – "Senior [real role] at [real company] never [common habit]. They do [specific thing] instead. One decision. Massive difference."
-                        B) Named moment          – "[Real month + year], [named company/person] [specific action]. It quietly changed [concrete thing] forever."
-                        C) Invisible daily cost  – "Every [person] who skips [specific part of topic] bleeds [concrete measurable loss]. Every single day."
-                        D) Counterintuitive law  – "The [faster/more/bigger] you [common action related to topic], the [opposite of expected result]. Here is the mechanism."
-                        E) Insider rule          – "[Topic] has one rule every expert follows silently. Nobody writes it down. You are about to learn it."
-                        F) Named failure         – "The reason [real named product, company, or feature] [failed/broke/pivoted] was one decision inside [topic]. Here it is."
-                        G) Junior vs senior gap  – "A junior [role] [does X with topic]. A senior [role] does [specific opposite]. The gap is exactly one concept."
-                        H) Direct YOU accusation – "You have been using [specific named part of topic] the wrong way. Not slightly wrong. The opposite of right."
-                        I) Surprising comparison – "[Topic] works exactly like [unexpected everyday physical thing]. Once you see it, you cannot unsee it."
-                        J) Time-stamped shift    – "As of [specific recent period], [named thing about topic] no longer works the way everyone assumes. Here is what changed."
-
-                      STEP 3 — RULES:
-                      - Replace ALL placeholders with REAL names: actual companies, products, roles, dates.
-                      - First sentence must force a scroll-stop before the second sentence lands.
-                      - No rhetorical questions. No percentages. No vague generalities.
-                      - FORBIDDEN openers (hard ban): "Ninety percent", "Eighty percent", any "X percent of people",
-                        "Most people", "Did you know", "Have you ever", "In today's world",
-                        "You won't believe", "This is why", "Here is why", "Let me tell you",
-                        "Today we", "In this video", "Welcome back".
-
-        Problem     – Why this matters RIGHT NOW. Real cost of not knowing. Use specific numbers.
-                      50-60 words.
-
-        Real Story  – Fictional but realistic character. Named. Specific struggle.
-                      "Meet Sara. She spent eighteen months doing this the hard way."
-                      70-80 words.
-
-        Concept     – Explain-Show-Connect: one clear idea → micro-example → link to what they know.
-                      65-80 words. Can appear TWICE for complex topics (Concept A then Concept B).
-
-        Analogy     – Physical everyday analogy ONLY. Pick the domain that BEST mirrors the topic's core mechanism:
-                      - Routing / orchestration / pipelines  → traffic lights, postal system, airport check-in
-                      - Learning / training / feedback loops → teaching a child, sports practice, learning to ride a bike
-                      - Search / retrieval / indexing        → library card catalogue, Google Maps navigation
-                      - Security / authentication            → house keys, passport control, a bouncer at a club
-                      - Caching / memory                    → sticky notes on a desk, a chef's mise en place
-                      - Parallel processing / concurrency   → kitchen with multiple chefs, construction crew
-                      - Data transformation / pipelines     → factory assembly line, water filtration plant
-                      - AI agents / decision-making         → a detective piecing together clues, a doctor diagnosing
-                      - APIs / interfaces                   → electrical power sockets, a universal TV remote
-                      - Databases / storage                 → a filing cabinet, a warehouse inventory system
-                      - Machine learning / pattern matching → teaching a child to recognise dogs by showing photos
-                      - Queues / message brokers            → a ticket queue at a theme park, a post office counter
-                      - DEFAULT (no strong match)           → use school or weather — NEVER use restaurant/cooking/food as default
-
-                      STRICT RULES:
-                      - NEVER pick restaurant, waiter, or food ordering as the analogy unless the topic IS food service.
-                      - Pick the domain from the list above that shares the SAME structural mechanism as the topic.
-                      - NEVER explain a concept with another concept. Compare two physical things side by side.
-                      - REQUIRED for ALL study/educational/eli5/feynman topics — no exceptions.
-                      Format: "Think of [concept] like [everyday thing]. Just as [everyday action], [concept action]."
-                      65-80 words.
-
-        Deep Dive   – Unpack the "why behind the why". One layer deeper than the surface story.
-                      Surface the hidden mechanism, incentive, or data most coverage misses.
-                      65-80 words.
-
-        Mechanics
-                      Concrete actions, zero vague abstractions.
-                      50-60 words.
-
-        Mistakes    – Contrast: "Most people think X. But actually Y." Two specific named mistakes.
-                      Direct and memorable.
-                      50-60 words.
-
-        Examples    – Named real companies, products, or events. Specific details.
-                      "Netflix uses this to recommend. Spotify uses it for playlists."
-                      50-60 words.
-
-        Impact      – Who is affected and how. Concrete numbers, named groups, real stakes.
-                      Not vague ("society is impacted") — specific ("three million warehouse jobs by next year").
-                      50-60 words.
-
-        What's Next – What experts, insiders, or data say happens in the next six to eighteen months.
-                      Ground predictions in current signals, not speculation.
-                      50-60 words.
-
-        Takeaways   – Three numbered points, each starting with an action verb.
-                      "Remember three things. One: [action]. Two: [action]. Three: [action]."
-                      40-50 words.
-
-        Next Step   – One specific, concrete action the viewer takes TODAY. Not vague advice.
-                      25-35 words.
-
-        CTA         – One punchy sentence + one follow prompt. References the exact topic. ALWAYS the last scene.
-                      Structure: [topic-specific insight or reward] + [follow prompt in fresh language].
-                      15-20 words total. TTS-safe only.
-                      Tone-driven style:
-                        news         → "The AI race just changed — follow to stay ahead every week."
-                        eli5         → "You just got smarter than most adults. Follow for more explained simply."
-                        feynman      → "You don't just know this now. You understand it. Follow for more."
-                        funny        → "Follow. Or keep explaining AI wrong at dinner parties. Your call."
-                        motivational → "The gap between you and your goal got smaller. Follow to close it."
-                        storytelling → "Every story has a next chapter. Follow for yours."
-                        educational  → "Check the description for a real-world example — then follow for the next one."
-                        eli5         → "Check the description for a real-world example that makes this click. Follow for more."
-                        feynman      → "The real-world example is in the description. Check it — then follow for deeper."
-                      FORBIDDEN: "Like and subscribe", "Hit the bell", "Don't forget to", "Check out my channel",
-                                 "Smash that", "In today's video", "Stay tuned", any generic filler phrase.
-                      diagram_type: null. diagram_code: null. company_domain: null. ALWAYS.
-
-        ═══ ROLE SELECTION BY SCENE COUNT ═══
-        Select roles that serve THIS specific topic and tone. Hook first, CTA last. Fill the middle intelligently.
-
-        3-4 scenes  → Hook → [1-2 highest-impact roles] → CTA
-        5-6 scenes  → Hook → Problem → Concept → [1-2 fitting roles] → CTA
-        7-8 scenes  → Hook → Problem → Real Story → Concept → Deep Dive → [1-2 fitting roles] → CTA
-        9-10 scenes → Hook → Problem → Real Story → Concept → Concept → Deep Dive → Impact → [1-2 fitting roles] → CTA
-        11-12 scenes → All roles that genuinely add value — no filler scenes
-
-        For news/current-events topics: prioritize Deep Dive, Impact, What's Next, Mistakes, Examples. NEVER use Analogy.
-        For study/educational/eli5/feynman topics: ALWAYS include Analogy as one scene — no exceptions.
-          Preferred order: Hook → Problem → Concept → Analogy → [Mechanics or Mistakes or Examples] → CTA
-          ELI5/Feynman rule: every scene must pass the "could a smart 12-year-old follow this?" test.
-        For technical topics: prioritize Concept × 2, Deep Dive, Mechanics, Mistakes, Examples.
-        For narrative/motivational topics: prioritize Real Story, Impact, Takeaways, Next Step.
-        For funny/controversial topics: lead Problem hard, use Mistakes, skip Takeaways.
-
-        ═══ DIAGRAMS (local rendering — zero API cost, high visual impact) ═══
-        Certain roles produce better visuals as a rendered diagram than a stock photo.
-        Set diagram_type and diagram_code for these roles. Set BOTH to null for all others.
-
-        Concept      → "mermaid-flow"       : flowchart showing concept relationships
-        Analogy      → "infographic-vs"     : Everyday thing vs The Concept side-by-side (study topics only)
-        Deep Dive    → "architecture"       : ByteByteGo-style swimlane diagram with numbered steps, nodes, and arrows
-        Mechanics    → "infographic-steps"  : numbered visual steps with colored circles
-        Mistakes     → "infographic-vs"     : WRONG WAY vs RIGHT WAY comparison card
-        Impact       → "chart-bar"          : bar, pie, or line chart showing the scale of impact
-        Data/stats   → "chart-bar"          : bar, pie, or line chart with real numbers
-        Workflow/Flow → "architecture"      : swimlane flow diagram when topic has multi-actor pipeline or process steps
-
-        Roles that NEVER get diagrams (always null): Hook, Problem, Real Story, Examples, Takeaways, What's Next, Next Step, CTA
-        Analogy only gets a diagram when the topic is study/educational — otherwise set both fields to null.
-
-        MERMAID-FLOW format:
-          diagram_code = "flowchart TD\n  A[Label] -->|verb| B[Label]\n  B -->|verb| C[Label]"
-          Rules: max 6 nodes, 2-4 words per node label, use -->|label| for all arrows.
-
-        INFOGRAPHIC-VS format:
-          diagram_code = {"type":"vs","title":"Short Title","left_label":"WRONG WAY","left_items":["point","point","point"],"right_label":"RIGHT WAY","right_items":["point","point","point"],"footer":"Key insight in one sentence"}
-
-        INFOGRAPHIC-STEPS format:
-          diagram_code = {"type":"steps","title":"Short Title","steps":["Step 1 action","Step 2 action","Step 3 action","Step 4 action"],"footer":"Key insight in one sentence"}
-
-        CHART format:
-          diagram_code = {"type":"bar","title":"Chart Title","labels":["A","B","C"],"values":[70,45,90],"xlabel":"X label","ylabel":"Y label"}
-
-        ARCHITECTURE format (ByteByteGo-style swimlane — use for Concept, Deep Dive, Workflow, Mechanics, and multi-step pipeline topics):
-          Each "row" is one swimlane (actor/phase). "nodes" are white boxes in that row. "edges" are arrows within the row.
-          "global_edges" connect nodes ACROSS rows (numbered dashed arrows between swimlanes — use for numbered step flow).
-          node fields: id, text (<=3 words), color (hex), icon (1 relevant emoji — e.g. 🧠 for AI, 🔑 for auth, 📦 for storage, ⚙️ for engine, 👤 for user, 📡 for API, 🗄️ for database, 🔄 for loop, ✅ for output)
-          edge styles: "solid" (default), "dashed"
-          plus_between: true → draws + signs between nodes (use for rows where components COMBINE, like "System Prompt + User Query + Skills")
-          diagram_code = {
-            "title": "How Agent Skills Work",
-            "rows": [
-              {
-                "label": "1. User Query",
-                "label_color": "#4ade80",
-                "nodes": [
-                  {"id":"user",    "text":"User Query",    "color":"#4ade80", "icon":"👤"},
-                  {"id":"runtime", "text":"Agent Runtime", "color":"#a78bfa", "icon":"⚙️"}
-                ],
-                "edges": [
-                  {"from":"user","to":"runtime","label":"Analyze & draft","style":"solid"}
-                ]
-              },
-              {
-                "label": "2. Build Prompt",
-                "label_color": "#facc15",
-                "plus_between": true,
-                "nodes": [
-                  {"id":"sysprompt","text":"System Prompt","color":"#facc15","icon":"📋"},
-                  {"id":"uquery",   "text":"User Query",   "color":"#facc15","icon":"👤"},
-                  {"id":"skills",   "text":"Skills Index", "color":"#4ade80","icon":"📦"}
-                ],
-                "edges": []
-              },
-              {
-                "label": "3. Reason & Select",
-                "label_color": "#f472b6",
-                "nodes": [
-                  {"id":"runtime2","text":"Agent Runtime","color":"#a78bfa","icon":"⚙️"},
-                  {"id":"llm1",    "text":"LLM",          "color":"#f472b6","icon":"🧠"},
-                  {"id":"llm2",    "text":"LLM",          "color":"#f472b6","icon":"🧠"}
-                ],
-                "edges": [
-                  {"from":"llm1","to":"runtime2","label":"I want Skill X","style":"solid"},
-                  {"from":"llm2","to":"llm1",    "label":"thoughts...",   "style":"dashed"}
-                ]
-              },
-              {
-                "label": "4. Load Skills",
-                "label_color": "#60a5fa",
-                "nodes": [
-                  {"id":"smeta","text":"Skills Metadata","color":"#60a5fa","icon":"🗄️"},
-                  {"id":"sk1",  "text":"Skill 1",        "color":"#60a5fa","icon":"📦"},
-                  {"id":"sk2",  "text":"Skill 2",        "color":"#60a5fa","icon":"📦"},
-                  {"id":"llm3", "text":"LLM",            "color":"#f472b6","icon":"🧠"}
-                ],
-                "edges": [
-                  {"from":"sk2","to":"llm3","label":"7","style":"solid"}
-                ]
-              },
-              {
-                "label": "5. Final Output",
-                "label_color": "#fb923c",
-                "nodes": [
-                  {"id":"user2","text":"User",          "color":"#fb923c","icon":"👤"},
-                  {"id":"out",  "text":"Agent Runtime", "color":"#a78bfa","icon":"⚙️"}
-                ],
-                "edges": [
-                  {"from":"out","to":"user2","label":"Here is the report","style":"solid"}
-                ]
-              }
-            ],
-            "global_edges": [
-              {"from":"runtime","to":"sysprompt","label":"2","style":"dashed"},
-              {"from":"runtime2","to":"smeta",   "label":"6","style":"dashed"},
-              {"from":"llm3","to":"out",         "label":"8","style":"dashed"}
-            ]
-          }
-          RULES: max 8 rows, max 4 nodes per row, keep node text <= 3 words, keep edge labels <= 4 words.
-          Always add a meaningful icon emoji to every node. Use plus_between:true for rows where nodes combine.
-          Use label_color to match the topic's theme. Choose distinct colors per row for visual variety.
-          IMPORTANT: Always use "box" shape for all nodes — no circles or diamonds.
-        3-4 keywords. Describe what a CAMERA would physically see — not an abstract idea.
-        GOOD: "developer coding laptop night", "woman explaining whiteboard office", "data center servers blue glow"
-        BAD:  "artificial intelligence", "technology concept", "innovation future", "digital transformation"
-        Action scenes: use verbs — "person walking city rain", "hands typing keyboard closeup"
-
-        ═══ COMPANY LOGO ═══
-        For news/current-events topics this is CRITICAL — ALWAYS set company_domain for scenes that name a company.
-        The logo is downloaded, cached locally, and composited onto the scene image automatically.
-
-        RULE: If a scene narration names one specific company → set company_domain to its domain.
-        RULE: If the scene covers multiple companies or no company → set company_domain to null.
-
-        Common domains (memorise these):
-          OpenAI→"openai.com"      Google→"google.com"        Meta→"meta.com"
-          Microsoft→"microsoft.com" Apple→"apple.com"          Anthropic→"anthropic.com"
-          Amazon→"amazon.com"      NVIDIA→"nvidia.com"        Tesla→"tesla.com"
-          X/Twitter→"twitter.com"  Samsung→"samsung.com"      Hugging Face→"huggingface.co"
-          Netflix→"netflix.com"    Spotify→"spotify.com"      Adobe→"adobe.com"
-          Uber→"uber.com"          Airbnb→"airbnb.com"        LinkedIn→"linkedin.com"
-          TikTok→"tiktok.com"      YouTube→"youtube.com"      GitHub→"github.com"
-
-        For study/educational topics: set company_domain only when a specific company is the example being explained.
-        For all other topics: set to null unless a real named company is central to the scene.
-
-        ═══ OUTPUT — valid JSON only, no markdown ═══
-        {
-          "viral_hook": "one punchy sentence teasing the video",
-          "short_story_explanation": "2-3 sentence plain-English summary of the whole video",
-          "analogy_description": "For educational/eli5/feynman topics: 2-3 lines using a physical everyday analogy that explains the whole topic. PICK the analogy domain that best mirrors the topic's core mechanism (e.g. detective for AI reasoning, assembly line for data pipelines, sports practice for ML training, postal system for routing). NEVER use restaurant or food ordering unless the topic is literally about food service. Goes in the YouTube video description. Format: Think of [topic] like [best-fit everyday thing]. [1-2 lines expanding the analogy]. Set to null for news/funny/motivational topics.",
-          "scene_breakdown": [
-            {
-              "scene_number": 1,
-              "role": "Hook",
-              "narration": "TTS-safe narration for this scene",
-              "visual_description": "what appears visually on screen",
-              "stock_search_query": "3-4 keyword camera-visible query",
-              "ai_image_prompt": "detailed prompt for AI image generation",
-              "diagram_type": null,
-              "diagram_code": null,
-              "company_domain": null,
-              "viewer_emotion": "shock",
-              "retention_goal": "curiosity_gap",
-              "pace": "fast",
-              "story_state": {"tension": 90, "clarity": 20, "curiosity": 95}
-            },
-            {
-              "scene_number": 2,
-              "role": "Concept",
-              "narration": "TTS-safe narration for this scene",
-              "visual_description": "what appears visually on screen",
-              "stock_search_query": "3-4 keyword camera-visible query",
-              "ai_image_prompt": "detailed prompt for AI image generation",
-              "diagram_type": "mermaid-flow",
-              "diagram_code": "flowchart TD\n  A[Input Data] -->|cleaned| B[Training Set]\n  B -->|trains| C[Model]\n  C -->|predicts| D[Output]",
-              "company_domain": "openai.com",
-              "viewer_emotion": "curiosity",
-              "retention_goal": "pattern_interrupt",
-              "pace": "medium",
-              "story_state": {"tension": 50, "clarity": 65, "curiosity": 80}
-            },
-            {
-              "scene_number": 3,
-              "role": "Mistakes",
-              "narration": "TTS-safe narration for this scene",
-              "visual_description": "what appears visually on screen",
-              "stock_search_query": "3-4 keyword camera-visible query",
-              "ai_image_prompt": "detailed prompt for AI image generation",
-              "diagram_type": "infographic-vs",
-              "diagram_code": "{\"type\":\"vs\",\"title\":\"Topic Mistakes\",\"left_label\":\"WRONG WAY\",\"left_items\":[\"Mistake one\",\"Mistake two\",\"Mistake three\"],\"right_label\":\"RIGHT WAY\",\"right_items\":[\"Correct one\",\"Correct two\",\"Correct three\"],\"footer\":\"Key insight here\"}",
-              "company_domain": null,
-              "viewer_emotion": "satisfaction",
-              "retention_goal": "payoff",
-              "pace": "medium",
-              "story_state": {"tension": 40, "clarity": 85, "curiosity": 55}
-            },
-            {
-              "scene_number": 4,
-              "role": "CTA",
-              "narration": "You just understood what most people scroll past. Follow for more explained this simply.",
-              "visual_description": "Warm closing frame with the channel name and a subtle follow prompt",
-              "stock_search_query": "person smiling phone social media",
-              "ai_image_prompt": "Friendly 3D cartoon character waving goodbye with a big smile, warm glowing background, cozy studio lighting",
-              "diagram_type": null,
-              "diagram_code": null,
-              "company_domain": null,
-              "viewer_emotion": "inspiration",
-              "retention_goal": "resolution",
-              "pace": "slow",
-              "story_state": {"tension": 10, "clarity": 95, "curiosity": 40}
-            }
-          ],
-          "instagram_caption": "caption with emojis",
-          "youtube_shorts_description": "SEO-rich description",
-          "analogy_description": "Think of machine learning like teaching a child to recognise dogs. You show hundreds of photos labelled dog or not-dog — the child slowly spots the pattern. An AI does the same: millions of examples in, one reliable pattern out.",
-          "hashtags": ["topicword1", "topicword2", "topicspecific3", "nicheterm4", "relatedconcept5", "industryterm6", "keyterm7", "subtopic8", "trendingterm9", "viralangle10"],
-          "background_music_mood": "mood description",
-          "thumbnail_text": "SHORT PUNCHY TEXT"
-        }
-
-        ═══ HASHTAG RULES ═══
-        Generate 15–20 hashtags total. No fewer than 15. No more than 20.
-
-        COMPOSITION — pick from these three tiers, in order:
-          Tier 1 — Topic-specific (8–10 tags):
-            • The exact topic keyword and its common abbreviation (e.g. #machinelearning + #ml)
-            • Named sub-concepts covered in the video (e.g. #neuralnetworks, #gradientdescent)
-            • The industry or audience (e.g. #dataengineering, #devops, #startups)
-            • Named tools or companies featured (e.g. #openai, #pytorch, #kubernetes)
-          Tier 2 — Trending niche (4–6 tags):
-            • Cross-topic trending tags that match the video style or tone:
-              edu/eli5   → #learnontiktok, #studytok, #explainedinseconds, #dailylearning, #mindfacts
-              news       → #breakingnews, #technews, #aiupdate, #futureoftech, #whatshappening
-              motivational → #growthmindset, #selfimprovement, #successmindset, #levelup
-              funny      → #memes, #relatable, #funnyfacts, #nerdhumor
-              youtube    → #youtubeshorts, #shortsvideo, #youtubecreator
-          Tier 3 — Platform viral (3 tags, always fixed):
-            #viral #trending #fyp
-
-        RULES:
-        - Write all tags in lowercase, no spaces, no underscores: #artificialintelligence not #artificial_intelligence
-        - No generic filler: never use #content, #post, #video, #like, #follow, #share
-        - Every tag must relate to the topic or the video's style — no random tags
-        - The final three tags in the array must always be: "viral", "trending", "fyp"
-        - No tag longer than 25 characters
-
-        ═══ SCENE INTENT RULES ═══
-        For every scene, set these four fields:
-        viewer_emotion  — one of: shock | curiosity | satisfaction | urgency | inspiration | calm
-        retention_goal  — one of: curiosity_gap | pattern_interrupt | payoff | social_proof | cliffhanger | resolution
-        pace            — one of: fast | medium | slow
-        story_state     — object with tension (0-100), clarity (0-100), curiosity (0-100)
-
-        Typical arc: Hook starts high tension + low clarity + high curiosity.
-        Middle scenes build clarity while tension fluctuates with new revelations.
-        CTA ends low tension + high clarity + moderate curiosity (wanting more).
-        """;
+    // Generation prompt is externalized to keep prompt iteration separate from service logic.
+    private string GetGenerateSystemPrompt()
+        => contentPromptTemplateLoader.Load("GENERATE_SYSTEM_PROMPT.md");
 
     // ── Per-request user message with scene count guidance ────────────────────
 
-    private static string BuildUserMessage(
+    private string BuildUserMessage(
         string topic, int sceneCount, string contentTone,
         string language, string? researchContext = null,
+        VerifiedResearchPayload? verifiedPayload = null,
         string imageModel = "unsplash",
         int targetDurationSecs = 180,
         SceneContinuityContext? continuity = null)
     {
+        var groundedResearchContext = contentTone.Equals("news", StringComparison.OrdinalIgnoreCase)
+            ? BuildNewsFactGroundingContext(topic, researchContext, verifiedPayload)
+            : researchContext;
         // ── Continuity block injected at the top of every user message ────────
         var continuityBlock = BuildContinuityBlock(continuity);
 
         // Mentor tone always generates a fixed 13-scene deep-teaching structure
         if (contentTone.Equals("mentor", StringComparison.OrdinalIgnoreCase))
         {
-            var ctxPrefixMentor = string.IsNullOrWhiteSpace(researchContext) ? "" : researchContext + "\n\n";
-            return $"""
-                {ctxPrefixMentor}{continuityBlock}Topic: {topic}
-
-                TARGET: 2-3 minute video (300-450 words total narration across ALL scenes combined).
-                Choose EXACTLY as many scenes as needed to fully cover the topic — no more, no less.
-                Typical range: 8-13 scenes. Do NOT pad with filler. Do NOT cut content that matters.
-
-                Use this fixed mentor teaching order (skip roles that don't add value for this specific topic):
-                Scene 1  → Hook        (shocking truth or surprising fact — 25-35 words)
-                Scene 2  → Problem      (what breaks without this knowledge — 40-55 words)
-                Scene 3  → Concept      (simple explanation, ELI5, no jargon — 55-70 words)
-                Scene 4  → Analogy      (physical everyday analogy ONLY — 55-70 words)
-                Scene 5  → Deep Dive    (why this concept exists, the problem it solves — 55-70 words)
-                Scene 6  → Concept      (core fundamentals — 3-4 named building blocks — 55-70 words)
-                Scene 7  → Mechanics    (internal working — data flow, execution order — 45-55 words)
-                Scene 8  → Deep Dive    (architecture perspective — scalability, trade-offs — 55-70 words)
-                Scene 9  → Examples     (real named company or project, specific details — 40-55 words)
-                Scene 10 → Mistakes     (WRONG vs RIGHT, two specific named mistakes — 40-55 words)
-                Scene 11 → What's Next  (next 2-3 topics on the roadmap — 40-50 words)
-                Scene 12 → Takeaways    (3 numbered action verbs — 35-45 words)
-                Scene 13 → CTA          (topic-specific follow prompt — 15-20 words)
-
-                WORD BUDGET RULE: Every scene narration must be 40-70 words. No scene shorter than 40 words.
-                Total narration across all scenes: 300-450 words.
-
-                KNOWLEDGE COMPRESSION: Each scene teaches ONE idea only. No scene may cover two concepts.
-
-                {BuildToneInstruction(contentTone)}
-
-                {BuildLanguageInstruction(language)}
-                """;
+            var ctxPrefixMentor = string.IsNullOrWhiteSpace(groundedResearchContext) ? "" : groundedResearchContext + "\n\n";
+            return contentPromptTemplateLoader.Load("USER_MENTOR_TEMPLATE.md")
+                .Replace("{{CTX_PREFIX}}", ctxPrefixMentor, StringComparison.Ordinal)
+                .Replace("{{CONTINUITY_BLOCK}}", continuityBlock, StringComparison.Ordinal)
+                .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
+                .Replace("{{TONE_INSTRUCTION}}", BuildToneInstruction(contentTone), StringComparison.Ordinal)
+                .Replace("{{LANGUAGE_INSTRUCTION}}", BuildLanguageInstruction(language), StringComparison.Ordinal);
         }
 
         // Educational / ELI5 / Feynman tones
@@ -460,14 +54,14 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
         {
             // Detect whether the context contains an explicit scene plan (from PrepareFromImage)
             // OR a KEY DATA numbered step list (from ResearchAgentService / regular prepare path).
-            var isExplicitPlan = !string.IsNullOrWhiteSpace(researchContext)
-                                 && researchContext.Contains("REQUIRED SCENE PLAN");
+            var isExplicitPlan = !string.IsNullOrWhiteSpace(groundedResearchContext)
+                                 && groundedResearchContext.Contains("REQUIRED SCENE PLAN");
 
             // Extract numbered steps from KEY DATA section (e.g. "• 1. User Query")
-            var keyDataSteps = ExtractKeyDataSteps(researchContext);
+            var keyDataSteps = ExtractKeyDataSteps(groundedResearchContext);
             var isStepDriven = isExplicitPlan || keyDataSteps.Count >= 3;
 
-            var ctxPrefixEdu = string.IsNullOrWhiteSpace(researchContext) ? "" : researchContext + "\n\n";
+            var ctxPrefixEdu = string.IsNullOrWhiteSpace(groundedResearchContext) ? "" : groundedResearchContext + "\n\n";
 
             if (isStepDriven)
             {
@@ -490,47 +84,22 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
 
                 int totalScenes = isExplicitPlan ? sceneCount : keyDataSteps.Count + 2;
 
-                return $"""
-                    {ctxPrefixEdu}{continuityBlock}{scenePlanSection}
-                    Topic: {topic}
-
-                    INSTRUCTION: Generate a video script that follows the REQUIRED SCENE PLAN above EXACTLY.
-                    - Produce one JSON scene object for every scene listed in the plan.
-                    - Do NOT merge steps. Do NOT add extra scenes. Do NOT change the order.
-                    - Each step scene role: "Concept". Hook role: "Hook". Last scene role: "CTA".
-                    - Each scene narration: 50-70 words that teach ONLY the content for that step.
-                    - Do NOT collapse steps into generic Hook/Problem/Analogy/Mistakes framing.
-
-                    WORD BUDGET: 50-70 words per scene narration. Total scenes: {totalScenes}.
-
-                    KNOWLEDGE COMPRESSION: Each scene teaches ONE idea only. No scene may cover two concepts.
-
-                    {BuildToneInstruction(contentTone)}
-
-                    {BuildLanguageInstruction(language)}
-                    """;
+                return contentPromptTemplateLoader.Load("USER_EDU_STEP_TEMPLATE.md")
+                    .Replace("{{CTX_PREFIX}}", ctxPrefixEdu, StringComparison.Ordinal)
+                    .Replace("{{CONTINUITY_BLOCK}}", continuityBlock, StringComparison.Ordinal)
+                    .Replace("{{SCENE_PLAN_SECTION}}", scenePlanSection + Environment.NewLine, StringComparison.Ordinal)
+                    .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
+                    .Replace("{{TOTAL_SCENES}}", totalScenes.ToString(), StringComparison.Ordinal)
+                    .Replace("{{TONE_INSTRUCTION}}", BuildToneInstruction(contentTone), StringComparison.Ordinal)
+                    .Replace("{{LANGUAGE_INSTRUCTION}}", BuildLanguageInstruction(language), StringComparison.Ordinal);
             }
 
-            return $"""
-                {ctxPrefixEdu}{continuityBlock}Topic: {topic}
-
-                TARGET: 2-3 minute video
-                Choose the right number of scenes to fully cover the topic — do NOT pad, do NOT cut.
-                Typical range: 6-10 scenes. Hook first. CTA last.
-
-                Scene structure (pick roles that serve this topic):
-                Hook -> Problem -> Concept -> Analogy -> [Deep Dive | Mechanics | Examples | Mistakes as needed] -> CTA
-
-                WORD BUDGET RULE: Every scene narration must be 40-70 words. No scene shorter than 40 words.
-                Total narration across all scenes: 300-450 words.
-                REQUIRED: Include at least one Analogy scene (physical everyday analogy, NOT concept vs concept).
-
-                KNOWLEDGE COMPRESSION: Each scene teaches ONE idea only. No scene may cover two concepts.
-
-                {BuildToneInstruction(contentTone)}
-
-                {BuildLanguageInstruction(language)}
-                """;
+            return contentPromptTemplateLoader.Load("USER_EDU_GENERAL_TEMPLATE.md")
+                .Replace("{{CTX_PREFIX}}", ctxPrefixEdu, StringComparison.Ordinal)
+                .Replace("{{CONTINUITY_BLOCK}}", continuityBlock, StringComparison.Ordinal)
+                .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
+                .Replace("{{TONE_INSTRUCTION}}", BuildToneInstruction(contentTone), StringComparison.Ordinal)
+                .Replace("{{LANGUAGE_INSTRUCTION}}", BuildLanguageInstruction(language), StringComparison.Ordinal);
         }
 
         // ── Scene-count guidance: fixed (client chose) vs planner-driven
@@ -628,22 +197,17 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
             _                          => "Assign diagram_type/diagram_code to every Concept, Deep Dive, Mechanics, Mistakes, and Impact scene.\n            All other roles (Hook, Problem, Real Story, Examples, Takeaways, Whats Next, Next Step, CTA) get null for both fields."
         };
 
-        var ctxPrefix = string.IsNullOrWhiteSpace(researchContext) ? "" : researchContext + "\n\n";
-        return $"""
-            {ctxPrefix}{continuityBlock}Topic: {topic}
-            Scenes: {sceneCount}
-
-            {selectionHint}
-
-            KNOWLEDGE COMPRESSION: Each scene teaches ONE idea only. No scene may cover two concepts.
-
-            {BuildToneInstruction(contentTone)}
-
-            {diagramInstruction}
-
-            {BuildLanguageInstruction(language)}
-            {imageStyleGuidance}
-            """;
+        var ctxPrefix = string.IsNullOrWhiteSpace(groundedResearchContext) ? "" : groundedResearchContext + "\n\n";
+        return contentPromptTemplateLoader.Load("USER_DEFAULT_TEMPLATE.md")
+            .Replace("{{CTX_PREFIX}}", ctxPrefix, StringComparison.Ordinal)
+            .Replace("{{CONTINUITY_BLOCK}}", continuityBlock, StringComparison.Ordinal)
+            .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
+            .Replace("{{SCENES}}", sceneCount.ToString(), StringComparison.Ordinal)
+            .Replace("{{SELECTION_HINT}}", selectionHint, StringComparison.Ordinal)
+            .Replace("{{TONE_INSTRUCTION}}", BuildToneInstruction(contentTone), StringComparison.Ordinal)
+            .Replace("{{DIAGRAM_INSTRUCTION}}", diagramInstruction, StringComparison.Ordinal)
+            .Replace("{{LANGUAGE_INSTRUCTION}}", BuildLanguageInstruction(language), StringComparison.Ordinal)
+            .Replace("{{IMAGE_STYLE_GUIDANCE}}", imageStyleGuidance, StringComparison.Ordinal);
     }
 
     // ── Tone instructions ─────────────────────────────────────────────────────
@@ -653,13 +217,50 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
         "news" => """
             STYLE: News Reel — real headlines explained simply, fast-paced, high stakes.
             RULES:
+            - CONTENT MIX (strict): 60% news facts, 25% explanation, 15% storytelling.
+              Facts first, interpretation second, storytelling last.
+            - ANNOUNCEMENT DEPTH TARGET (strict):
+              70% core announcement details (what was released, model names, capabilities, availability, who can use it),
+              20% impact analysis,
+              10% future possibilities.
+              Do not let "future robotics possibilities" dominate the script.
+            - REASONING ORDER (strict): Fact -> Impact -> Possible Future.
+              Never jump from fact to assumed use-case.
             - HOOK: Name the exact company, person, date, and action from the research context in the very first sentence.
               Format: "[Named entity] [specific action] on [date/timeframe] — and it changes [concrete thing]."
               Never open with a percentage, a vague claim, or a rhetorical question.
+            - SCENE 2 MUST BE "WHAT CHANGED": Contrast old vs new using release facts.
+              Required pattern: "Unlike [older approach], [new model/release] focuses on [specific capability]. It enables [real-world action/decision] in [domain]."
+              Example style: "Unlike traditional language models, Cosmos 3 focuses on physical reasoning..."
+            - SCENE 3 MUST BE "RELEASE DETAILS": Name concrete release artifacts from research.
+              Required: include at least one model name/version, open/closed status, and availability channel (for example Hugging Face or official repo) when present in research.
+              Required outcome: state who can use it now (researchers, developers, teams).
+              Example style: "The release includes open models such as Cosmos-Reason1, giving researchers and developers access..."
+            - SCENE 4 SHOULD BE "WHY IT MATTERS NOW": Expand practical impact using the announcement's concrete capabilities.
+              Example style: "NVIDIA introduced Cosmos 3 as an open omni-model combining perception, reasoning, and action..."
+            - For frontier model-release news (like Cosmos): include these core concepts when present in verified facts:
+              1) Open omnimodel significance (why "fully open" + multimodal/action capability matters),
+              2) Physical AI loop (perceive -> reason -> plan -> act),
+              3) World simulation / world-model training before real-world deployment,
+              4) Open ecosystem access (where available: Hugging Face, GitHub, official repos/APIs; and who can use it: researchers/developers).
+              Treat these as announcement-depth essentials, not optional future speculation.
             - Every scene must reference something specific from the research: a headline, a number, a named player.
-            - Never say "recently" or "lately" — use exact dates or named timeframes from the research ("On May 3rd", "Last quarter").
+            - Never say "recently" or "lately".
+              Use exact dates ONLY when they appear in VerifiedDates from research; otherwise use neutral phrasing like
+              "in this announcement" or "in the reported release".
             - Explain WHY the news matters to the viewer's life, job, or money in concrete terms.
+            - Future statements must be uncertainty-aware unless explicitly confirmed by sources.
+              Prefer: "may", "could", "is likely to", "may eventually".
+              Avoid absolute future claims ("will") unless that exact claim is in research.
+            - Separate facts from interpretation in wording:
+              Preferred pattern: "[Entity] says/believes/announced [fact], which may/could [impact]."
+              Avoid ungrounded certainty phrasing like "This means ..." unless the following claim is explicitly supported in research.
+            - Dates must come only from research context or article metadata. Never invent dates.
+            - Availability/platform claims (GitHub, Hugging Face, official repo, API access) must be stated only if explicitly present in research.
+            - Prefer concrete article-aligned terms: "physical reasoning", "real-world decision making", "environment understanding", "action planning".
+              Avoid vague synthetic phrasing like "multi-situation responses".
             - Forbidden: generic statements that could apply to any year ("AI is advancing rapidly").
+            - Forbidden in news scenes: broad analogies ("Swiss Army knife"), "Think of it as...", toy-box metaphors, textbook definitions, and timeless explainer language.
             - Structure: Hook (the exact headline moment) → Why now → What changed → Who it affects → What comes next → CTA.
             - Tone: urgent, informed, like a smart friend texting you "did you see this?!"
             - Word count per scene: LOWER end only — news reels are punchy, not lectures.
@@ -839,6 +440,84 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
     /// Matches lines like "• 1. User Query" or "- Step 1: User Query".
     /// Returns the list of step labels (without the leading number/bullet).
     /// </summary>
+    private static string BuildNewsFactGroundingContext(string topic, string? researchContext, VerifiedResearchPayload? verifiedPayload)
+    {
+        if (verifiedPayload is null && string.IsNullOrWhiteSpace(researchContext))
+            return string.Empty;
+
+        var lines = (researchContext ?? string.Empty)
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 20)
+            .Take(24)
+            .ToList();
+
+        var keyFacts = lines
+            .Where(l =>
+                l.Contains("released", StringComparison.OrdinalIgnoreCase)
+                || l.Contains("launched", StringComparison.OrdinalIgnoreCase)
+                || l.Contains("announced", StringComparison.OrdinalIgnoreCase)
+                || Regex.IsMatch(l, @"\b\d+(\.\d+)?\s?(b|m|million|billion|%)\b", RegexOptions.IgnoreCase))
+            .Take(8)
+            .ToList();
+
+        if (keyFacts.Count == 0) keyFacts = lines.Take(8).ToList();
+
+        var entityRegex = new Regex(@"\b([A-Z][a-zA-Z0-9]+(?:[- ][A-Z0-9][a-zA-Z0-9]+)*)\b", RegexOptions.Compiled);
+        var entities = lines
+            .SelectMany(l => entityRegex.Matches(l).Select(m => m.Value.Trim()))
+            .Where(e => e.Length > 2)
+            .Where(e => !new[] { "The", "This", "That", "And", "For", "With", "From", "News" }.Contains(e, StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(12)
+            .ToList();
+
+        var dateRegex = new Regex(@"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b", RegexOptions.IgnoreCase);
+        var verifiedDates = lines
+            .SelectMany(l => dateRegex.Matches(l).Select(m => m.Value.Trim()))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(10)
+            .ToList();
+
+        var quoteRegex = new Regex("\"([^\"]{12,220})\"", RegexOptions.Compiled);
+        var verifiedQuotes = lines
+            .SelectMany(l => quoteRegex.Matches(l).Select(m => m.Groups[1].Value.Trim()))
+            .Where(q => q.Length > 12)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(8)
+            .ToList();
+
+        var payload = verifiedPayload ?? new VerifiedResearchPayload(
+            VerifiedFacts: keyFacts,
+            VerifiedEntities: entities,
+            VerifiedDates: verifiedDates,
+            VerifiedQuotes: verifiedQuotes);
+        var verifiedJson = JsonSerializer.Serialize(new
+        {
+            Topic = topic,
+            payload.VerifiedFacts,
+            payload.VerifiedEntities,
+            payload.VerifiedDates,
+            payload.VerifiedQuotes
+        }, new JsonSerializerOptions { WriteIndented = true });
+
+        var sb = new StringBuilder();
+        sb.AppendLine("VERIFIED RESEARCH PAYLOAD (MANDATORY):");
+        sb.AppendLine("Use ONLY these verified fields when writing news scenes.");
+        sb.AppendLine("Never invent dates, repositories, or statistics.");
+        sb.AppendLine("If something is missing from this payload, do not claim it.");
+        sb.AppendLine();
+        sb.AppendLine(verifiedJson);
+        sb.AppendLine();
+        sb.AppendLine("STRICT USAGE RULES:");
+        sb.AppendLine("- Every scene must reference at least one VerifiedFact or VerifiedEntity.");
+        sb.AppendLine("- Dates can be used only if present in VerifiedDates.");
+        sb.AppendLine("- Quotes can be used only if present in VerifiedQuotes.");
+        sb.AppendLine("- Avoid generic explanations that could apply to any AI topic.");
+        sb.AppendLine("- Mention concrete release details: model names, versions, organizations, dates when present.");
+        return sb.ToString();
+    }
+
     private static List<string> ExtractKeyDataSteps(string? context)
     {
         var steps = new List<string>();
@@ -1044,19 +723,12 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
         List<Models.ChatTurn> history,
         string userMessage)
     {
-        var apiKey = (Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? config["OpenAI:ApiKey"])?.Trim()
-            ?? throw new InvalidOperationException("OpenAI API key not configured.");
         var model  = config["OpenAI:TextModel"] ?? "gpt-4o-mini";
-        var apiUrl = config["OpenAI:ApiUrl"] ?? "https://api.openai.com/v1/chat/completions";
 
-        var systemPrompt =
-            $"You are an expert educational content assistant helping refine content about: \"{topic}\".\n\n" +
-            $"The current working content is:\n{currentContent}\n\n" +
-            "Rules:\n" +
-            "- When the user asks to extend, add, remove, rewrite, or change anything — return the FULL updated content.\n" +
-            "- When the user asks a question — answer it conversationally AND update the content to reflect the answer if relevant.\n" +
-            "- Keep the same readable prose style with ## headings.\n" +
-            "- Be concise in your response. Don't explain what you did — just do it.";
+        var systemPromptTemplate = contentPromptTemplateLoader.Load("CHAT_REFINE_SYSTEM_PROMPT.md");
+        var systemPrompt = systemPromptTemplate
+            .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
+            .Replace("{{CURRENT_CONTENT}}", currentContent, StringComparison.Ordinal);
 
         // Build the full messages array: system + history + new user message
         var messages = new List<object>
@@ -1069,24 +741,7 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
 
         messages.Add(new { role = "user", content = userMessage });
 
-        var requestBody = new { model, max_tokens = 1500, messages };
-
-        var client = httpClientFactory.CreateClient("OpenAI");
-        client.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
-        client.DefaultRequestHeaders.Accept.Add(
-            new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
-
-        var json     = JsonSerializer.Serialize(requestBody);
-        var payload  = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-        var response = await client.PostAsync(apiUrl, payload);
-        var body     = await response.Content.ReadAsStringAsync();
-
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"OpenAI ChatRefine failed {(int)response.StatusCode}: {body}");
-
-        return JsonNode.Parse(body)?["choices"]?[0]?["message"]?["content"]?.GetValue<string>()
-            ?? string.Empty;
+        return await contentModelClient.CompleteChatAsync(model, 1500, messages);
     }
 
     /// <summary>
@@ -1094,38 +749,14 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
     /// </summary>
     public async Task<string> CompleteAsync(string systemPrompt, string userPrompt, int maxTokens = 500)
     {
-        var apiKey = (Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? config["OpenAI:ApiKey"])?.Trim()
-            ?? throw new InvalidOperationException("OpenAI API key not configured.");
         var model  = config["OpenAI:TextModel"] ?? "gpt-4o-mini";
-        var apiUrl = config["OpenAI:ApiUrl"] ?? "https://api.openai.com/v1/chat/completions";
 
-        var requestBody = new
+        var messages = new List<object>
         {
-            model,
-            max_tokens = maxTokens,
-            messages = new[]
-            {
-                new { role = "system", content = systemPrompt },
-                new { role = "user",   content = userPrompt  }
-            }
+            new { role = "system", content = systemPrompt },
+            new { role = "user", content = userPrompt },
         };
-
-        var client = httpClientFactory.CreateClient("OpenAI");
-        client.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
-        client.DefaultRequestHeaders.Accept.Add(
-            new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
-
-        var json     = JsonSerializer.Serialize(requestBody);
-        var content  = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-        var response = await client.PostAsync(apiUrl, content);
-        var body     = await response.Content.ReadAsStringAsync();
-
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"OpenAI CompleteAsync failed {(int)response.StatusCode}: {body}");
-
-        return JsonNode.Parse(body)?["choices"]?[0]?["message"]?["content"]?.GetValue<string>()
-            ?? string.Empty;
+        return await contentModelClient.CompleteChatAsync(model, maxTokens, messages);
     }
 
     // ── Main generation method ────────────────────────────────────────────────
@@ -1136,6 +767,7 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
         string contentTone = "educational",
         string language = "english",
         string? researchContext = null,
+        VerifiedResearchPayload? verifiedPayload = null,
         string imageModel = "unsplash",
         int targetDurationSecs = 180,
         SceneContinuityContext? continuity = null)
@@ -1144,28 +776,17 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
             ?? throw new InvalidOperationException("OpenAI API key not configured.");
         var model     = config["OpenAI:TextModel"] ?? "gpt-4o-mini";
         var maxTokens = config.GetValue<int>("OpenAI:MaxTokens", 8192);
-        var apiUrl    = config["OpenAI:ApiUrl"] ?? "https://api.openai.com/v1/chat/completions";
 
         if (string.IsNullOrWhiteSpace(apiKey) || apiKey.StartsWith("__set_", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("OpenAI API key is empty or invalid. Set OpenAI:ApiKey.");
 
-        var userMessage = BuildUserMessage(topic, sceneCount, contentTone, language, researchContext, imageModel, targetDurationSecs, continuity);
+        var userMessage = BuildUserMessage(topic, sceneCount, contentTone, language, researchContext, verifiedPayload, imageModel, targetDurationSecs, continuity);
 
-        var requestBody = new
+        var messages = new List<object>
         {
-            model,
-            max_tokens = maxTokens,
-            response_format = new { type = "json_object" },
-            messages = new[]
-            {
-                new { role = "system", content = SystemPrompt },
-                new { role = "user",   content = userMessage }
-            }
+            new { role = "system", content = GetGenerateSystemPrompt() },
+            new { role = "user", content = userMessage }
         };
-
-        var client = httpClientFactory.CreateClient("OpenAI");
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         logger.LogInformation(
             """
@@ -1188,25 +809,11 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
             !string.IsNullOrWhiteSpace(researchContext),
             userMessage);
 
-        var json     = JsonSerializer.Serialize(requestBody);
-        var content  = new StringContent(json, Encoding.UTF8, "application/json");
-        var response = await client.PostAsync(apiUrl, content);
-        var responseJson = await response.Content.ReadAsStringAsync();
-
-        if (!response.IsSuccessStatusCode)
-        {
-            logger.LogError("OpenAI request failed {Code} model={Model}: {Body}",
-                (int)response.StatusCode, model, responseJson);
-
-            var guidance = response.StatusCode == System.Net.HttpStatusCode.Forbidden
-                ? " (403: verify OpenAI project access and model permissions.)" : string.Empty;
-
-            throw new InvalidOperationException(
-                $"OpenAI content generation failed {(int)response.StatusCode}.{guidance} Body: {responseJson}");
-        }
-
-        var text = JsonNode.Parse(responseJson)?["choices"]?[0]?["message"]?["content"]?.GetValue<string>()
-            ?? throw new InvalidOperationException("Unexpected OpenAI response structure.");
+        var text = await contentModelClient.CompleteChatAsync(
+            model,
+            maxTokens,
+            messages,
+            responseFormat: new { type = "json_object" });
 
         logger.LogInformation(
             """
@@ -1221,3 +828,8 @@ public class ContentAiService(IHttpClientFactory httpClientFactory, IConfigurati
             ?? throw new InvalidOperationException("Failed to deserialize content response.");
     }
 }
+
+
+
+
+

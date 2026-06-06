@@ -1,5 +1,5 @@
 using AIAnimateContentCreation.Models;
-using AIAnimateContentCreation.Services;
+using AIAnimateContentCreation.Agents.Publishing.Contracts;
 using Microsoft.AspNetCore.Mvc;
 
 namespace AIAnimateContentCreation.Controllers;
@@ -7,14 +7,14 @@ namespace AIAnimateContentCreation.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 public class InstagramController(
-    InstagramService instagram,
+    IPublishingAgent publishingAgent,
     IWebHostEnvironment env,
     ILogger<InstagramController> logger) : ControllerBase
 {
     [HttpGet("auth-url")]
     public IActionResult GetAuthUrl()
     {
-        try { return Ok(new { url = instagram.GetAuthUrl() }); }
+        try { return Ok(new { url = publishingAgent.GetInstagramAuthUrlDto().Url }); }
         catch (Exception ex) { return BadRequest(new { error = ex.Message }); }
     }
   [HttpGet("callback")]
@@ -41,7 +41,7 @@ public class InstagramController(
     {
       logger.LogInformation("Instagram OAuth callback hit. Code exists: {HasCode}", !string.IsNullOrWhiteSpace(code));
 
-      var tokens = await instagram.ExchangeCodeAsync(code);
+      var tokens = await publishingAgent.ConnectInstagramAsync(new PublishingConnectInstagramRequest(code));
 
       script = $"window.opener?.postMessage({{instagram:'connected',username:{System.Text.Json.JsonSerializer.Serialize(tokens.Username)}}}, '*');";
 
@@ -64,11 +64,11 @@ public class InstagramController(
   [HttpGet("status")]
     public IActionResult Status()
     {
-        var tokens = instagram.LoadTokens();
+        var username = publishingAgent.GetInstagramUsernameOrDefault();
         return Ok(new InstagramStatus
         {
-            Connected = tokens != null,
-            Username  = tokens?.Username ?? string.Empty,
+            Connected = !string.IsNullOrWhiteSpace(username),
+            Username  = username,
         });
     }
 
@@ -85,11 +85,12 @@ public class InstagramController(
 
         try
         {
-            var result = await instagram.UploadReelAsync(
-                videoPath,
-                request.Caption,
-                request.Hashtags,
-                request.ShareToFeed);
+            var result = await publishingAgent.PublishInstagramReelAsync(
+                new PublishingInstagramUploadRequest(
+                    videoPath,
+                    request.Caption,
+                    request.Hashtags,
+                    request.ShareToFeed));
 
             return Ok(result);
         }
@@ -111,7 +112,7 @@ public class InstagramController(
     [HttpPost("disconnect")]
     public IActionResult Disconnect()
     {
-        instagram.Disconnect();
+        publishingAgent.DisconnectInstagram();
         return Ok(new { disconnected = true });
     }
 

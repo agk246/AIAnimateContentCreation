@@ -1,5 +1,5 @@
 using AIAnimateContentCreation.Models;
-using AIAnimateContentCreation.Services;
+using AIAnimateContentCreation.Agents.Publishing.Contracts;
 using Microsoft.AspNetCore.Mvc;
 
 namespace AIAnimateContentCreation.Controllers;
@@ -7,7 +7,7 @@ namespace AIAnimateContentCreation.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 public class YouTubeController(
-    YouTubeService youTube,
+    IPublishingAgent publishingAgent,
     IWebHostEnvironment env,
     ILogger<YouTubeController> logger) : ControllerBase
 {
@@ -16,7 +16,7 @@ public class YouTubeController(
     [HttpGet("auth-url")]
     public IActionResult GetAuthUrl()
     {
-        try { return Ok(new { url = youTube.GetAuthUrl() }); }
+        try { return Ok(new { url = publishingAgent.GetYouTubeAuthUrlDto().Url }); }
         catch (Exception ex) { return BadRequest(new { error = ex.Message }); }
     }
 
@@ -36,7 +36,7 @@ public class YouTubeController(
 
         try
         {
-            var tokens = await youTube.ExchangeCodeAsync(code);
+            var tokens = await publishingAgent.ConnectYouTubeAsync(new PublishingConnectYouTubeRequest(code));
             script = $"window.opener?.postMessage({{youtube:'connected',channel:{System.Text.Json.JsonSerializer.Serialize(tokens.ChannelName)}}}, '*');";
             return Content(HtmlPage("Connected!", $"<p>✅ Connected to <strong>{tokens.ChannelName}</strong>. This tab will close.</p>", script), "text/html");
         }
@@ -53,11 +53,11 @@ public class YouTubeController(
     [HttpGet("status")]
     public IActionResult Status()
     {
-        var tokens = youTube.LoadTokens();
+        var channelName = publishingAgent.GetYouTubeChannelNameOrDefault();
         return Ok(new
         {
-            connected    = tokens != null,
-            channel_name = tokens?.ChannelName ?? string.Empty,
+            connected    = !string.IsNullOrWhiteSpace(channelName),
+            channel_name = channelName,
         });
     }
 
@@ -68,7 +68,7 @@ public class YouTubeController(
     {
         try
         {
-            var playlists = await youTube.GetPlaylistsAsync();
+            var playlists = await publishingAgent.GetYouTubePlaylistsAsync();
             return Ok(new { playlists });
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("not connected"))
@@ -108,15 +108,16 @@ public class YouTubeController(
 
         try
         {
-            var result = await youTube.UploadVideoAsync(
-                videoPath,
-                request.Title,
-                request.Description,
-                request.Tags,
-                request.Privacy,
-                request.MadeForKids,
-                request.PlaylistId,
-                thumbnailPath);
+            var result = await publishingAgent.PublishYouTubeAsync(
+                new PublishingYouTubeUploadRequest(
+                    videoPath,
+                    request.Title,
+                    request.Description,
+                    request.Tags,
+                    request.Privacy,
+                    request.MadeForKids,
+                    request.PlaylistId,
+                    thumbnailPath));
 
             return Ok(result);
         }
@@ -136,7 +137,7 @@ public class YouTubeController(
     [HttpPost("disconnect")]
     public IActionResult Disconnect()
     {
-        youTube.Disconnect();
+        publishingAgent.DisconnectYouTube();
         return Ok(new { disconnected = true });
     }
 

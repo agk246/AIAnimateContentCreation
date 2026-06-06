@@ -1,12 +1,9 @@
 namespace AIAnimateContentCreation.Models;
 
-/// <summary>Request body for POST /api/news/deep-research.</summary>
-public record DeepResearchRequest(string Topic);
-
 /// <summary>A single turn in a raw-content chat refinement conversation.</summary>
 public record ChatTurn(string Role, string Content);  // Role: "user" | "assistant"
 
-// â”€â”€ Scene outline flow â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// —— Scene outline flow ——————————————————————————————————————————————————————
 
 public record ExtractKeyPointsRequest(string Topic, string Content);
 public record ExtractKeyPointsResponse(List<string> KeyPoints);
@@ -63,7 +60,8 @@ public record ContentRequest(
     /// <summary>Target video length in seconds. Drives planner-mode scene count. Default 240 (4 min).</summary>
     int TargetDurationSecs = 0,
     bool UseResearch = true,
-    string CustomResearchContext = "",  // pre-built context from selected news articles â€” bypasses research agent
-    string SourceNewsUrl = "",          // original news article URL â€” used to fetch OG image for Hook scene
-    string NewsVisualStyle = ""         // news-only: "editorial-realistic" | "studio-explainer"
+    string CustomResearchContext = "",  // pre-built context from selected news articles - bypasses research agent
+    string SourceNewsUrl = "",          // original news article URL - used to fetch OG image for Hook scene
+    string NewsVisualStyle = "",        // news-only: "editorial-realistic" | "studio-explainer"
+    string VideoRatio = ""              // preferred user-facing ratio: "9:16" | "16:9" | "1:1" | "3:4"
 );
