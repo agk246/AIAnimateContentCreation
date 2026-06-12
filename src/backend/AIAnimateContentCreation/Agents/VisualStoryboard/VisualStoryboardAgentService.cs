@@ -1,4 +1,4 @@
-using AIAnimateContentCreation.Agents.Video;
+using AIAnimateContentCreation.Agents.StockQuery;
 using AIAnimateContentCreation.Agents.VisualEntity.Contracts;
 using AIAnimateContentCreation.Agents.VisualStoryboard.Contracts;
 
@@ -18,19 +18,50 @@ public sealed class VisualStoryboardAgentService(IVisualEntityAgent visualEntity
             .Select(s =>
             {
                 var visualType = ResolveVisualType(request.Topic, request.Tone, s.Role, s.Narration, s.VisualDescription);
+
+                // A scene narrates THROUGH an illustrative analogy ("prompt security is like
+                // privacy in a coffee shop...") to explain its concept. Only an Analogy-role
+                // scene should have that analogy's vehicle become its visible subject — for
+                // every other role, feeding the raw narration into ResolveVisualIntent/
+                // VisualEntityAgent.Extract would seed the visual intent and VisibleObjects/
+                // objectSeed with "coffee shop conversation drink" instead of "ai chatbot
+                // laptop confidential data", leaving the query builder downstream with far
+                // less to work with after filtering those back out.
+                //
+                // News = information-first. Analogies belong in educational content only;
+                // for news tone, treat every scene (including analogy-role) as a concept
+                // scene so simile vehicles never reach the visual pipeline.
+                var isNews = request.Tone.Equals("news", StringComparison.OrdinalIgnoreCase);
+                var isAnalogyScene = !isNews && string.Equals(s.Role, "analogy", StringComparison.OrdinalIgnoreCase);
+                var effectiveNarration = isAnalogyScene
+                    ? s.Narration
+                    : SceneVideoQueryBuilder.RemoveAnalogySentences(s.Narration);
+
                 var visualIntent = ResolveVisualIntent(
                     request.Topic,
                     s.Role,
-                    s.Narration,
+                    effectiveNarration,
                     s.VisualDescription,
                     s.VisualIntent,
                     visualType);
+
+                // An upstream-seeded stock query can carry the same analogy-vehicle drift as
+                // narration/visual intent ("coffee shop privacy conversation") — feeding that
+                // into VisualEntityAgent.Extract would pollute objectSeed with vehicle nouns
+                // for non-Analogy scenes. ExistingStockQuery is non-nullable, so suppress with
+                // string.Empty rather than null (functionally identical for Extract's keyword
+                // scan, and avoids introducing a nullability warning).
+                var effectiveExistingStockQuery =
+                    isAnalogyScene || !SceneVideoQueryBuilder.ReadsLikeAnalogyVehicle(s.StockSearchQuery)
+                        ? s.StockSearchQuery
+                        : string.Empty;
+
                 // Phase 2: extract visible objects first, then build stock query from those objects.
                 var entity = visualEntityAgent.Extract(new VisualEntityRequest(
                     Topic: request.Topic,
-                    Narration: s.Narration,
+                    Narration: effectiveNarration,
                     VisualIntent: visualIntent,
-                    ExistingStockQuery: s.StockSearchQuery,
+                    ExistingStockQuery: effectiveExistingStockQuery,
                     AiImagePrompt: s.AiImagePrompt,
                     ResearchContext: request.ResearchContext,
                     ResearchSources: request.ResearchSources ?? []));
@@ -38,15 +69,20 @@ public sealed class VisualStoryboardAgentService(IVisualEntityAgent visualEntity
                 var objectSeed = string.Join(" ", entity.VisibleObjects);
                 var stockQuery = SceneVideoQueryBuilder.Build(
                     request.Topic,
+                    s.Role,
                     visualIntent,
                     objectSeed,
                     s.Narration,
                     s.AiImagePrompt);
+                // Ground the AI prompt in the corrected concept query and analogy-cleaned
+                // narration/seed query — otherwise a non-Analogy scene's AI image could still
+                // be steered toward the analogy's vehicle ("coffee shop") via raw narration.
                 var aiPrompt = SceneVideoQueryBuilder.BuildImagePrompt(
                     request.Topic,
+                    s.Role,
                     s.AiImagePrompt,
-                    s.StockSearchQuery,
-                    s.Narration);
+                    stockQuery,
+                    effectiveNarration);
 
                 return new VisualStoryboardScene(
                     SceneNumber: s.SceneNumber,
@@ -109,7 +145,16 @@ public sealed class VisualStoryboardAgentService(IVisualEntityAgent visualEntity
             return "explainer_diagram";
         if (ContainsAny(text, "office", "meeting", "classroom", "street", "factory", "newsroom", "interview"))
             return "stock_video";
-        return "product_ui_mockup";
+
+        // No specific visual signal detected — defer to the role/scene-position-based asset
+        // model in VideoController.GetAssetModel (which already mixes real video footage into
+        // middle scenes) rather than declaring "product_ui_mockup". ResolveStoryboardAssetModel
+        // treats product_ui_mockup as an EXPLICIT storyboard instruction and forcibly converts
+        // it to a synthetic image model — using it as a catch-all default silently discarded
+        // every scene's chance at real stock video, which is why generated videos showed only
+        // images. "stock_video" has no override case there, so GetAssetModel's choice survives
+        // (still guarded by IsAbstractTechnicalScene for genuinely abstract technical content).
+        return "stock_video";
     }
 
     /// <summary>
@@ -124,7 +169,16 @@ public sealed class VisualStoryboardAgentService(IVisualEntityAgent visualEntity
         string existingVisualIntent,
         string visualType)
     {
-        if (!string.IsNullOrWhiteSpace(existingVisualIntent))
+        // An upstream-provided visual intent is normally the richest, most specific
+        // description available — keep it. The one case worth correcting: a non-Analogy
+        // scene whose visual intent describes the analogy's vehicle ("people talking
+        // privately in a coffee shop") instead of the concept it explains. Detecting that
+        // specific drift — rather than rebuilding every scene's intent from the generic
+        // templates below — preserves the specificity of the many existing visual intents
+        // that have nothing to do with analogies.
+        var isAnalogyScene = role.Equals("Analogy", StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(existingVisualIntent)
+            && (isAnalogyScene || !SceneVideoQueryBuilder.ReadsLikeAnalogyVehicle(existingVisualIntent)))
             return existingVisualIntent;
 
         var text = $"{topic} {role} {narration} {visualDescription}".ToLowerInvariant();

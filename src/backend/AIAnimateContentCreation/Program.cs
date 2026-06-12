@@ -26,7 +26,6 @@ using AIAnimateContentCreation.Agents.VisualStoryboard.Contracts;
 using AIAnimateContentCreation.Agents.VisualEntity;
 using AIAnimateContentCreation.Agents.VisualEntity.Contracts;
 using AIAnimateContentCreation.Agents.StockQuery;
-using AIAnimateContentCreation.Agents.StockQuery.Contracts;
 using AIAnimateContentCreation.Agents.FactExtraction;
 using AIAnimateContentCreation.Agents.FactExtraction.Contracts;
 using AIAnimateContentCreation.Agents.FactVerification;
