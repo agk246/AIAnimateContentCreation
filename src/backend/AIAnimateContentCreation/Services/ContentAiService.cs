@@ -103,23 +103,45 @@ public class ContentAiService(
         }
 
         // ── Scene-count guidance: fixed (client chose) vs planner-driven
+        var isNewsTone = contentTone.Equals("news", StringComparison.OrdinalIgnoreCase);
         string selectionHint;
         if (sceneCount > 0)
         {
             // Client specified an exact number — honour it.
-            selectionHint = sceneCount switch
+            // News uses information-first roles (What Changed, Why Now, Who It Affects, Impact);
+            // never Analogy/Deep Dive/Mechanics/Mistakes which belong to educational content.
+            if (isNewsTone)
             {
-                <= 3 => $"Use exactly {sceneCount} scenes: Hook → [pick {sceneCount - 2} highest-impact role(s) for this topic] → CTA",
-                4    => "Use exactly 4 scenes: Hook → [2 best roles for this topic] → CTA",
-                5    => "Use exactly 5 scenes: Hook → Problem → Concept → [1 fitting role] → CTA",
-                6    => "Use exactly 6 scenes: Hook → Problem → Concept → [2 fitting roles] → CTA",
-                7    => "Use exactly 7 scenes: Hook → Problem → Real Story → Concept → Deep Dive → [1 fitting role] → CTA",
-                8    => "Use exactly 8 scenes: Hook → Problem → Real Story → Concept → Deep Dive → [2 fitting roles] → CTA",
-                9    => "Use exactly 9 scenes: Hook → Problem → Real Story → Concept → Concept → Deep Dive → Impact → [1 fitting role] → CTA",
-                10   => "Use exactly 10 scenes: Hook → Problem → Real Story → Concept → Concept → Deep Dive → Impact → Mistakes → [1 fitting role] → CTA",
-                11   => "Use exactly 11 scenes: Hook → Problem → Real Story → Concept → Concept → Deep Dive → Impact → Mistakes → What's Next → [1 fitting role] → CTA",
-                _    => $"Use exactly {Math.Min(sceneCount, 12)} scenes: Hook → Problem → Real Story → Concept → Concept → Deep Dive → Impact → Mistakes → Examples → What's Next → Takeaways → CTA"
-            };
+                selectionHint = sceneCount switch
+                {
+                    <= 3 => $"Use exactly {sceneCount} scenes: Hook → [pick {sceneCount - 2} highest-impact news role(s)] → CTA",
+                    4    => "Use exactly 4 scenes: Hook → What Changed → Why It Matters Now → CTA",
+                    5    => "Use exactly 5 scenes: Hook → What Changed → Release Details → Why It Matters Now → CTA",
+                    6    => "Use exactly 6 scenes: Hook → What Changed → Release Details → Why It Matters Now → Who It Affects → CTA",
+                    7    => "Use exactly 7 scenes: Hook → What Changed → Release Details → Why It Matters Now → Who It Affects → What's Next → CTA",
+                    8    => "Use exactly 8 scenes: Hook → What Changed → Release Details → Why It Matters Now → Who It Affects → Impact → What's Next → CTA",
+                    9    => "Use exactly 9 scenes: Hook → What Changed → Release Details → Why It Matters Now → Who It Affects → Impact → Real Story → What's Next → CTA",
+                    10   => "Use exactly 10 scenes: Hook → What Changed → Release Details → Why It Matters Now → Who It Affects → Impact → Real Story → Context → What's Next → CTA",
+                    11   => "Use exactly 11 scenes: Hook → What Changed → Release Details → Why It Matters Now → Who It Affects → Impact → Real Story → Context → Key Facts → What's Next → CTA",
+                    _    => $"Use exactly {Math.Min(sceneCount, 12)} scenes: Hook → What Changed → Release Details → Why It Matters Now → Who It Affects → Impact → Real Story → Context → Key Facts → What's Next → Takeaways → CTA"
+                };
+            }
+            else
+            {
+                selectionHint = sceneCount switch
+                {
+                    <= 3 => $"Use exactly {sceneCount} scenes: Hook → [pick {sceneCount - 2} highest-impact role(s) for this topic] → CTA",
+                    4    => "Use exactly 4 scenes: Hook → [2 best roles for this topic] → CTA",
+                    5    => "Use exactly 5 scenes: Hook → Problem → Concept → [1 fitting role] → CTA",
+                    6    => "Use exactly 6 scenes: Hook → Problem → Concept → [2 fitting roles] → CTA",
+                    7    => "Use exactly 7 scenes: Hook → Problem → Real Story → Concept → Deep Dive → [1 fitting role] → CTA",
+                    8    => "Use exactly 8 scenes: Hook → Problem → Real Story → Concept → Deep Dive → [2 fitting roles] → CTA",
+                    9    => "Use exactly 9 scenes: Hook → Problem → Real Story → Concept → Concept → Deep Dive → Impact → [1 fitting role] → CTA",
+                    10   => "Use exactly 10 scenes: Hook → Problem → Real Story → Concept → Concept → Deep Dive → Impact → Mistakes → [1 fitting role] → CTA",
+                    11   => "Use exactly 11 scenes: Hook → Problem → Real Story → Concept → Concept → Deep Dive → Impact → Mistakes → What's Next → [1 fitting role] → CTA",
+                    _    => $"Use exactly {Math.Min(sceneCount, 12)} scenes: Hook → Problem → Real Story → Concept → Concept → Deep Dive → Impact → Mistakes → Examples → What's Next → Takeaways → CTA"
+                };
+            }
         }
         else
         {
@@ -127,6 +149,10 @@ public class ContentAiService(
             var minScenes  = Math.Max(4,  targetDurationSecs / 30);   // 1 scene per ~30 s floor
             var maxScenes  = Math.Min(15, targetDurationSecs / 15);   // 1 scene per ~15 s ceiling
             var midScenes  = (minScenes + maxScenes) / 2;
+            // News roles are information-first: never Analogy (belongs in educational/study content only).
+            var availableRoles = isNewsTone
+                ? "Problem, Real Story, Concept, Impact, What Changed, Why Now, Who It Affects, What's Next, Takeaways. NEVER use Analogy, Deep Dive, Mechanics, Mistakes, or Examples for news — those are educational-content roles."
+                : "Problem, Real Story, Concept, Analogy, Deep Dive, Mechanics, Examples, Mistakes, Impact, What's Next, Takeaways.";
             selectionHint = $"""
                 TARGET DURATION: {targetDurationSecs} seconds ({targetDurationSecs / 60.0:F1} min)
                 SCENE COUNT DECISION — choose the RIGHT number for this topic's complexity:
@@ -140,8 +166,7 @@ public class ContentAiService(
                 - Do NOT pad with filler scenes just to hit a number.
                 - Do NOT cut content that the topic requires.
                 - Each scene narration: ~{targetDurationSecs / midScenes * 150 / 60} words (to fill {targetDurationSecs / midScenes}s at 150 wpm).
-                - Available roles (use only what fits): Problem, Real Story, Concept, Analogy,
-                  Deep Dive, Mechanics, Examples, Mistakes, Impact, What's Next, Takeaways.
+                - Available roles (use only what fits): {availableRoles}
                 """;
         }
 
