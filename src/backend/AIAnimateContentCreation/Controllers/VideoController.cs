@@ -5,6 +5,7 @@ using AIAnimateContentCreation.Agents.Pipeline.Contracts;
 using AIAnimateContentCreation.Agents.Research.Contracts;
 using AIAnimateContentCreation.Agents.Video.Contracts;
 using AIAnimateContentCreation.Agents.Video;
+using AIAnimateContentCreation.Agents.StockQuery;
 using AIAnimateContentCreation.Agents.VisualStoryboard.Contracts;
 using AIAnimateContentCreation.Agents.FactExtraction.Contracts;
 using AIAnimateContentCreation.Agents.FactVerification.Contracts;
@@ -27,6 +28,7 @@ public class VideoController(
     INarrationAgent narrationAgent,
     IImageAgent imageService,
     IVisualStoryboardAgent visualStoryboardAgent,
+    IStockQueryAgent stockQueryAgent,
     IFactExtractionAgent factExtractionAgent,
     IFactVerificationAgent factVerificationAgent,
     IFactCheckerAgent factCheckerAgent,
@@ -41,14 +43,6 @@ public class VideoController(
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> AssembleLocks = new();
     private static readonly string[] AllowedImageTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
     private static readonly string[] AllowedOutroLogoExtensions = [".png", ".jpg", ".jpeg", ".webp"];
-    private static readonly char[] QuerySplitChars = [' ', ':', ',', '.', ';', '(', ')', '-', '>', '/', '"', '\'', '[', ']'];
-    private static readonly HashSet<string> QueryMatchStopWords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "a","an","the","of","in","on","at","to","for","with","by","from","and","or","but",
-        "this","that","these","those","is","are","was","were","be","been","being",
-        "into","about","across","very","more","most","less","over","under","your","their",
-        "scene","image","video","visual","show","shows","showing","content"
-    };
 
     private IActionResult? ValidateVideoMode(string? videoMode, string? videoRatio, out string normalizedMode)
     {
@@ -286,7 +280,7 @@ public class VideoController(
             sessionScenes[i] = new SessionSceneData
             {
                 SceneIndex       = i,
-                Role             = scene.Role,
+                Role             = scene.Role ?? string.Empty,
                 Narration        = scene.Narration,
                 StockSearchQuery = scene.StockSearchQuery,
                 AiImagePrompt    = scene.AiImagePrompt ?? string.Empty,
@@ -306,17 +300,17 @@ public class VideoController(
             previews[i] = new ScenePreviewData
             {
                 SceneIndex       = i,
-                Role             = scene.Role,
+                Role             = scene.Role ?? string.Empty,
                 Narration        = scene.Narration,
                 ImageUrl         = $"/generated/{sessionId}/images/scene_{i + 1}.png",
                 SceneVideoUrl    = null,
                 ImageModel       = "placeholder",
                 SceneDisplayText = scene.SceneDisplayText,
                 StockSearchQuery = scene.StockSearchQuery ?? string.Empty,
-                SceneCategory    = ResolveSceneCategory(request.Topic, scene.Narration, scene.StockSearchQuery, scene.Role),
-                VisibleObjectCount = ResolveQueryQuality(scene.StockSearchQuery).VisibleObjectCount,
-                AbstractWordCount = ResolveQueryQuality(scene.StockSearchQuery).AbstractWordCount,
-                IsSearchable = ResolveQueryQuality(scene.StockSearchQuery).IsSearchable,
+                SceneCategory    = stockQueryAgent.ResolveSceneCategory(request.Topic, scene.Narration, scene.StockSearchQuery, scene.Role),
+                VisibleObjectCount = stockQueryAgent.ResolveQueryQuality(scene.StockSearchQuery).VisibleObjectCount,
+                AbstractWordCount = stockQueryAgent.ResolveQueryQuality(scene.StockSearchQuery).AbstractWordCount,
+                IsSearchable = stockQueryAgent.ResolveQueryQuality(scene.StockSearchQuery).IsSearchable,
             };
         }
 
@@ -401,12 +395,22 @@ public class VideoController(
                 // ── Image (skip if user already uploaded) ────────────────────────
                 if (!s.HasUserUpload)
                 {
-                    var baseModel = GetAssetModel(s.Role, session.ContentTone, idx, orderedScenes.Count, session.NewsVisualStyle);
+                    // News = information-first; analogy framing is for educational content only.
+                    // Treat analogy-role scenes as concept scenes so the asset model allows
+                    // real footage and the query builder suppresses simile vehicles.
+                    var isNewsSession = (session.ContentTone ?? string.Empty).Equals("news", StringComparison.OrdinalIgnoreCase);
+                    var effectiveRole = isNewsSession && (s.Role ?? string.Empty).Equals("analogy", StringComparison.OrdinalIgnoreCase)
+                        ? "concept" : s.Role ?? string.Empty;
+
+                    var baseModel = GetAssetModel(effectiveRole, session.ContentTone, idx, orderedScenes.Count, session.NewsVisualStyle);
                     var assetModel = ResolveStoryboardAssetModel(baseModel, s.VisualType, topicHint, s.Narration, s.StockSearchQuery);
-                    var query = assetModel.Equals("pexels-video", StringComparison.OrdinalIgnoreCase)
-                        ? SceneVideoQueryBuilder.Build(topicHint, s.VisualIntent, s.StockSearchQuery, s.Narration, s.AiImagePrompt)
-                        : SceneVideoQueryBuilder.BuildImagePrompt(topicHint, s.AiImagePrompt, s.StockSearchQuery, s.Narration);
-                    query = TuneAndLogSceneQuery("generate-assets", s.SceneIndex, s.Role, assetModel, topicHint, s.Narration, query);
+                    // pexels/unsplash/openverse/pixabay are stock-image models too — not just
+                    // pexels-video — so branch on IsStockLikeModel rather than a single literal.
+                    var isStockModel = stockQueryAgent.IsStockLikeModel(assetModel);
+                    var query = isStockModel
+                        ? stockQueryAgent.Build(topicHint, effectiveRole, s.VisualIntent, s.StockSearchQuery, s.Narration, s.AiImagePrompt)
+                        : stockQueryAgent.BuildImagePrompt(topicHint, effectiveRole, s.AiImagePrompt, s.StockSearchQuery, s.Narration);
+                    query = stockQueryAgent.TuneAndLogSceneQuery("generate-assets", s.SceneIndex, effectiveRole, assetModel, topicHint, s.VisualIntent, s.Narration, s.AiImagePrompt, query);
                     logger.LogInformation(
                         "[SceneQuery] phase=generate-assets scene={SceneIndex} role={Role} model={Model} topic={Topic} query={Query} narration={Narration}",
                         s.SceneIndex,
@@ -419,26 +423,44 @@ public class VideoController(
                         "[AssetQuery] scene={Index}, role={Role}, model={Model}, query={Query}",
                         s.SceneIndex, s.Role, assetModel, Cap(query, 180));
 
-                    var variants = SceneVideoQueryBuilder.BuildVariants(topicHint, s.VisualIntent, s.StockSearchQuery, s.Narration, s.AiImagePrompt);
+                    // Swap in the tuned query as the primary candidate — TuneAndLogSceneQuery may have
+                    // rebuilt/strengthened it (weak-match correction), and that work was otherwise
+                    // discarded in favor of BuildVariants' independently-rebuilt (untuned) primary.
+                    var variants = stockQueryAgent.BuildVariants(topicHint, effectiveRole, s.VisualIntent, s.StockSearchQuery, s.Narration, s.AiImagePrompt)
+                        with { PrimaryQuery = query };
+
+                    // Persist the tuned query onto the scene so the preview built below — and any
+                    // later read of s.StockSearchQuery — reflects what was actually searched, not
+                    // the pre-tuning value the UI would otherwise keep showing as "weak". `query`
+                    // is a stock search query for stock-like models and an AI image prompt for
+                    // generated-image models — route each to its own field so the UI never labels
+                    // an AI prompt as a "Stock Query" (the bug behind the screenshot).
+                    if (isStockModel)
+                        s.StockSearchQuery = query;
+                    else
+                        s.AiImagePrompt = query;
                     logger.LogInformation(
                         "[AssetQueryVariants] scene={Index} primary={Primary} fallback={Fallback} alternative={Alternative}",
                         s.SceneIndex, Cap(variants.PrimaryQuery, 120), Cap(variants.FallbackQuery, 120), Cap(variants.AlternativeQuery, 120));
-                    var newSource = IsStockLikeModel(assetModel)
+                    var newSource = isStockModel
                         ? await FetchAssetWithQueryVariants(variants, imagePath, assetModel, s.SceneIndex)
                         : await FetchAssetWithFallback(query, imagePath, assetModel, s.SceneIndex);
                     if (assetModel.Equals("pexels-video", StringComparison.OrdinalIgnoreCase)
                         && newSource.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
                     {
                         var attempts = 0;
-                        while (attempts < 2)
+                        var retryQueries = new[] { variants.FallbackQuery, variants.AlternativeQuery };
+                        while (attempts < retryQueries.Length)
                         {
                             var fp = GetVideoFingerprint(newSource);
                             if (!string.IsNullOrWhiteSpace(fp) && usedVideoFingerprints.TryAdd(fp, 0))
                                 break;
 
+                            // Retry with the pre-built fallback/alternative variant queries — real
+                            // category + scene keywords, unlike the old "{query} {role} alt{N}" nudge
+                            // whose "alt1"/"alt2" suffixes carried no visual meaning for Pexels search.
+                            var variedQuery = retryQueries[attempts];
                             attempts++;
-                            // Nudge query + seed to fetch a different clip when duplicate detected.
-                            var variedQuery = $"{query} {s.Role} alt{attempts}";
                             newSource = await FetchAssetWithFallback(variedQuery, imagePath, assetModel, s.SceneIndex + attempts * 37);
                             if (!newSource.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
                                 break;
@@ -476,10 +498,11 @@ public class VideoController(
                 s.AudioPath = audioPath;
 
                 // Cache-buster forces browser to reload — placeholder and AI image share the same path
+                var queryQuality = stockQueryAgent.ResolveQueryQuality(s.StockSearchQuery);
                 previews[idx] = new ScenePreviewData
                 {
                     SceneIndex       = s.SceneIndex,
-                    Role             = s.Role,
+                    Role             = s.Role ?? string.Empty,
                     Narration        = s.Narration,
                     ImageUrl         = $"/generated/{request.SessionId}/images/scene_{s.SceneIndex + 1}.png?v={assetVersion}",
                     SceneVideoUrl    = System.IO.File.Exists(sceneVideoPath)
@@ -490,10 +513,10 @@ public class VideoController(
                     ImageModel       = s.ImageModel,
                     SceneDisplayText = s.SceneDisplayText,
                     StockSearchQuery = s.StockSearchQuery,
-                    SceneCategory    = ResolveSceneCategory(session.Topic, s.Narration, s.StockSearchQuery, s.Role),
-                    VisibleObjectCount = ResolveQueryQuality(s.StockSearchQuery).VisibleObjectCount,
-                    AbstractWordCount = ResolveQueryQuality(s.StockSearchQuery).AbstractWordCount,
-                    IsSearchable = ResolveQueryQuality(s.StockSearchQuery).IsSearchable,
+                    SceneCategory    = stockQueryAgent.ResolveSceneCategory(session.Topic, s.Narration, s.StockSearchQuery, s.Role),
+                    VisibleObjectCount = queryQuality.VisibleObjectCount,
+                    AbstractWordCount = queryQuality.AbstractWordCount,
+                    IsSearchable = queryQuality.IsSearchable,
                 };
             }
             finally { sem.Release(); }
@@ -866,18 +889,23 @@ public class VideoController(
         {
             var sb = storyboardByScene.GetValueOrDefault(scene.SceneNumber);
             var topicHint = request.Topic;
-            var baseModel = GetAssetModel(scene.Role, request.ContentTone, i, sceneCount, request.NewsVisualStyle);
+            // News = information-first; analogy framing is for educational content only.
+            var isNewsPrepare = (request.ContentTone ?? string.Empty).Equals("news", StringComparison.OrdinalIgnoreCase);
+            var effectiveRole = isNewsPrepare && (scene.Role ?? string.Empty).Equals("analogy", StringComparison.OrdinalIgnoreCase)
+                ? "concept" : scene.Role ?? string.Empty;
+
+            var baseModel = GetAssetModel(effectiveRole, request.ContentTone, i, sceneCount, request.NewsVisualStyle);
             var assetModel = ResolveStoryboardAssetModel(baseModel, sb?.VisualType, topicHint, scene.Narration, scene.StockSearchQuery);
             var imagePath  = Path.Combine(sessionDir, "images", $"scene_{i + 1}.png");
             var audioPath  = Path.Combine(sessionDir, "audio",  $"scene_{i + 1}.mp3");
 
-            var isAiGenerated = assetModel is "studio-3d" or "cinematic" or "cinematic-fast";
-            var query = assetModel.Equals("pexels-video", StringComparison.OrdinalIgnoreCase)
-                ? (sb?.StockSearchQuery ?? SceneVideoQueryBuilder.Build(topicHint, sb?.VisualIntent ?? scene.VisualIntent, scene.StockSearchQuery, scene.Narration, scene.AiImagePrompt))
-                : isAiGenerated
-                ? (sb?.AiImagePrompt ?? SceneVideoQueryBuilder.BuildImagePrompt(topicHint, scene.AiImagePrompt, scene.StockSearchQuery, scene.Narration))
-                : (sb?.StockSearchQuery ?? SceneVideoQueryBuilder.Build(topicHint, sb?.VisualIntent ?? scene.VisualIntent, scene.StockSearchQuery, scene.Narration, scene.AiImagePrompt));
-            query = TuneAndLogSceneQuery("prepare", i, scene.Role, assetModel, topicHint, scene.Narration, query);
+            // pexels/unsplash/openverse/pixabay are stock-image models too — not just
+            // pexels-video — so branch on IsStockLikeModel rather than a hardcoded AI-model list.
+            var isStockModel = stockQueryAgent.IsStockLikeModel(assetModel);
+            var query = isStockModel
+                ? (sb?.StockSearchQuery ?? stockQueryAgent.Build(topicHint, effectiveRole, sb?.VisualIntent ?? scene.VisualIntent, scene.StockSearchQuery, scene.Narration, scene.AiImagePrompt))
+                : (sb?.AiImagePrompt ?? stockQueryAgent.BuildImagePrompt(topicHint, effectiveRole, scene.AiImagePrompt, scene.StockSearchQuery, scene.Narration));
+            query = stockQueryAgent.TuneAndLogSceneQuery("prepare", i, effectiveRole, assetModel, topicHint, sb?.VisualIntent ?? scene.VisualIntent, scene.Narration, scene.AiImagePrompt, query);
             logger.LogInformation(
                 "[SceneQuery] phase=prepare scene={SceneIndex} role={Role} model={Model} topic={Topic} query={Query} narration={Narration}",
                 i,
@@ -889,15 +917,25 @@ public class VideoController(
             logger.LogInformation(
                 "[AssetQuery] scene={Index}, role={Role}, model={Model}, query={Query}",
                 i, scene.Role, assetModel, Cap(query, 180));
-            var variants = SceneVideoQueryBuilder.BuildVariants(
+            // Swap in the tuned query as the primary candidate — TuneAndLogSceneQuery may have
+            // rebuilt/strengthened it (weak-match correction), and that work was otherwise
+            // discarded in favor of BuildVariants' independently-rebuilt (untuned) primary.
+            var variants = stockQueryAgent.BuildVariants(
                 topicHint,
+                scene.Role,
                 sb?.VisualIntent ?? scene.VisualIntent,
                 scene.StockSearchQuery,
                 scene.Narration,
-                scene.AiImagePrompt);
+                scene.AiImagePrompt) with { PrimaryQuery = query };
             logger.LogInformation(
                 "[AssetQueryVariants] scene={Index} primary={Primary} fallback={Fallback} alternative={Alternative}",
                 i, Cap(variants.PrimaryQuery, 120), Cap(variants.FallbackQuery, 120), Cap(variants.AlternativeQuery, 120));
+
+            // `query` is a stock search query for stock-like models and an AI image prompt for
+            // generated-image models — persist each to its own field (and keep the other field's
+            // existing seed value) so the UI never labels an AI prompt as a "Stock Query".
+            var stockQueryToPersist = isStockModel ? query : (sb?.StockSearchQuery ?? scene.StockSearchQuery ?? string.Empty);
+            var aiPromptToPersist = isStockModel ? (sb?.AiImagePrompt ?? scene.AiImagePrompt ?? string.Empty) : query;
 
             // ── SCRIPT-ONLY MODE: placeholder image, skip all API calls ─────────
             if (scriptOnly)
@@ -908,10 +946,10 @@ public class VideoController(
                 sessionScenes[i] = new SessionSceneData
                 {
                     SceneIndex       = i,
-                    Role             = scene.Role,
+                    Role             = effectiveRole,
                     Narration        = nr,
-                    StockSearchQuery = query,
-                    AiImagePrompt    = scene.AiImagePrompt ?? string.Empty,
+                    StockSearchQuery = stockQueryToPersist,
+                    AiImagePrompt    = aiPromptToPersist,
                     ImageModel       = "placeholder",
                     SourcePath       = imagePath,
                     AudioPath        = Path.Combine(sessionDir, "audio", $"scene_{i + 1}.mp3"),
@@ -928,16 +966,16 @@ public class VideoController(
                 previews[i] = new ScenePreviewData
                 {
                     SceneIndex       = i,
-                    Role             = scene.Role,
+                    Role             = effectiveRole,
                     Narration        = nr,
                     ImageUrl         = $"/generated/{sessionId}/images/scene_{i + 1}.png",
                     ImageModel       = "placeholder",
                     SceneDisplayText = scene.SceneDisplayText ?? string.Empty,
-                    StockSearchQuery = query,
-                    SceneCategory    = ResolveSceneCategory(request.Topic, nr, query, scene.Role),
-                    VisibleObjectCount = ResolveQueryQuality(query).VisibleObjectCount,
-                    AbstractWordCount = ResolveQueryQuality(query).AbstractWordCount,
-                    IsSearchable = ResolveQueryQuality(query).IsSearchable,
+                    StockSearchQuery = stockQueryToPersist,
+                    SceneCategory    = stockQueryAgent.ResolveSceneCategory(request.Topic, nr, stockQueryToPersist, scene.Role),
+                    VisibleObjectCount = stockQueryAgent.ResolveQueryQuality(stockQueryToPersist).VisibleObjectCount,
+                    AbstractWordCount = stockQueryAgent.ResolveQueryQuality(stockQueryToPersist).AbstractWordCount,
+                    IsSearchable = stockQueryAgent.ResolveQueryQuality(stockQueryToPersist).IsSearchable,
                 };
                 return;
             }
@@ -961,10 +999,10 @@ public class VideoController(
                     sessionScenes[i] = new SessionSceneData
                     {
                         SceneIndex       = i,
-                        Role             = scene.Role,
+                        Role             = effectiveRole,
                         Narration        = narrationOg,
-                        StockSearchQuery = query,
-                        AiImagePrompt    = scene.AiImagePrompt ?? string.Empty,
+                        StockSearchQuery = stockQueryToPersist,
+                        AiImagePrompt    = aiPromptToPersist,
                         ImageModel       = "og-image",
                         SourcePath       = imagePath,
                         AudioPath        = audioPath,
@@ -980,16 +1018,16 @@ public class VideoController(
                     previews[i] = new ScenePreviewData
                     {
                         SceneIndex       = i,
-                        Role             = scene.Role,
+                        Role             = effectiveRole,
                         Narration        = narrationOg,
                         ImageUrl         = $"/generated/{sessionId}/images/scene_{i + 1}.png",
                         ImageModel       = "og-image",
                         SceneDisplayText = scene.SceneDisplayText ?? string.Empty,
-                        StockSearchQuery = query,
-                        SceneCategory    = ResolveSceneCategory(request.Topic, narrationOg, query, scene.Role),
-                        VisibleObjectCount = ResolveQueryQuality(query).VisibleObjectCount,
-                        AbstractWordCount = ResolveQueryQuality(query).AbstractWordCount,
-                        IsSearchable = ResolveQueryQuality(query).IsSearchable,
+                        StockSearchQuery = stockQueryToPersist,
+                        SceneCategory    = stockQueryAgent.ResolveSceneCategory(request.Topic, narrationOg, stockQueryToPersist, scene.Role),
+                        VisibleObjectCount = stockQueryAgent.ResolveQueryQuality(stockQueryToPersist).VisibleObjectCount,
+                        AbstractWordCount = stockQueryAgent.ResolveQueryQuality(stockQueryToPersist).AbstractWordCount,
+                        IsSearchable = stockQueryAgent.ResolveQueryQuality(stockQueryToPersist).IsSearchable,
                     };
                     return;
                 }
@@ -1005,14 +1043,14 @@ public class VideoController(
                 }
                 catch
                 {
-                    assetTask = IsStockLikeModel(assetModel)
+                    assetTask = isStockModel
                         ? FetchAssetWithQueryVariants(variants, imagePath, assetModel, i)
                         : FetchAssetWithFallback(query, imagePath, assetModel, i);
                 }
             }
             else
             {
-                assetTask = IsStockLikeModel(assetModel)
+                assetTask = isStockModel
                     ? FetchAssetWithQueryVariants(variants, imagePath, assetModel, i)
                     : FetchAssetWithFallback(query, imagePath, assetModel, i);
             }
@@ -1046,10 +1084,10 @@ public class VideoController(
             sessionScenes[i] = new SessionSceneData
             {
                 SceneIndex       = i,
-                Role             = scene.Role,
+                Role             = effectiveRole,
                 Narration        = narration,
-                StockSearchQuery = query,
-                AiImagePrompt    = scene.AiImagePrompt,
+                StockSearchQuery = stockQueryToPersist,
+                AiImagePrompt    = aiPromptToPersist,
                 ImageModel       = shouldReuseReferenceImage ? "reference-image" : assetModel,
                 SourcePath       = sourcePath,
                 AudioPath        = audioPath,
@@ -1067,18 +1105,18 @@ public class VideoController(
             previews[i] = new ScenePreviewData
             {
                 SceneIndex       = i,
-                Role             = scene.Role,
+                Role             = effectiveRole,
                 Narration        = narration,
                 ImageUrl         = $"/generated/{sessionId}/images/scene_{i + 1}.png",
                 HasDiagram       = false,
                 IsReferenceImage = shouldReuseReferenceImage,
                 ImageModel       = shouldReuseReferenceImage ? "reference-image" : assetModel,
                 SceneDisplayText = scene.SceneDisplayText ?? string.Empty,
-                StockSearchQuery = query,
-                SceneCategory    = ResolveSceneCategory(request.Topic, narration, query, scene.Role),
-                VisibleObjectCount = ResolveQueryQuality(query).VisibleObjectCount,
-                AbstractWordCount = ResolveQueryQuality(query).AbstractWordCount,
-                IsSearchable = ResolveQueryQuality(query).IsSearchable,
+                StockSearchQuery = stockQueryToPersist,
+                SceneCategory    = stockQueryAgent.ResolveSceneCategory(request.Topic, narration, stockQueryToPersist, scene.Role),
+                VisibleObjectCount = stockQueryAgent.ResolveQueryQuality(stockQueryToPersist).VisibleObjectCount,
+                AbstractWordCount = stockQueryAgent.ResolveQueryQuality(stockQueryToPersist).AbstractWordCount,
+                IsSearchable = stockQueryAgent.ResolveQueryQuality(stockQueryToPersist).IsSearchable,
             };
         });
 
@@ -1554,10 +1592,10 @@ public class VideoController(
                 ? GetAssetModel("Custom", session.ContentTone, newIndex, session.Scenes.Count + 1, session.NewsVisualStyle)
                 : "placeholder",
             StockSearchQuery = session.Scenes.LastOrDefault()?.StockSearchQuery ?? string.Empty,
-            SceneCategory = ResolveSceneCategory(session.Topic, narration, session.Scenes.LastOrDefault()?.StockSearchQuery, "Custom"),
-            VisibleObjectCount = ResolveQueryQuality(session.Scenes.LastOrDefault()?.StockSearchQuery).VisibleObjectCount,
-            AbstractWordCount = ResolveQueryQuality(session.Scenes.LastOrDefault()?.StockSearchQuery).AbstractWordCount,
-            IsSearchable = ResolveQueryQuality(session.Scenes.LastOrDefault()?.StockSearchQuery).IsSearchable,
+            SceneCategory = stockQueryAgent.ResolveSceneCategory(session.Topic, narration, session.Scenes.LastOrDefault()?.StockSearchQuery, "Custom"),
+            VisibleObjectCount = stockQueryAgent.ResolveQueryQuality(session.Scenes.LastOrDefault()?.StockSearchQuery).VisibleObjectCount,
+            AbstractWordCount = stockQueryAgent.ResolveQueryQuality(session.Scenes.LastOrDefault()?.StockSearchQuery).AbstractWordCount,
+            IsSearchable = stockQueryAgent.ResolveQueryQuality(session.Scenes.LastOrDefault()?.StockSearchQuery).IsSearchable,
         });
     }
 
@@ -1623,10 +1661,10 @@ public class VideoController(
             ImageModel       = s.ImageModel,
             SceneDisplayText = s.SceneDisplayText,
             StockSearchQuery = s.StockSearchQuery,
-            SceneCategory    = ResolveSceneCategory(session.Topic, s.Narration, s.StockSearchQuery, s.Role),
-            VisibleObjectCount = ResolveQueryQuality(s.StockSearchQuery).VisibleObjectCount,
-            AbstractWordCount = ResolveQueryQuality(s.StockSearchQuery).AbstractWordCount,
-            IsSearchable = ResolveQueryQuality(s.StockSearchQuery).IsSearchable,
+            SceneCategory    = stockQueryAgent.ResolveSceneCategory(session.Topic, s.Narration, s.StockSearchQuery, s.Role),
+            VisibleObjectCount = stockQueryAgent.ResolveQueryQuality(s.StockSearchQuery).VisibleObjectCount,
+            AbstractWordCount = stockQueryAgent.ResolveQueryQuality(s.StockSearchQuery).AbstractWordCount,
+            IsSearchable = stockQueryAgent.ResolveQueryQuality(s.StockSearchQuery).IsSearchable,
         }).ToList();
 
         var videoPath = Path.Combine(sessionDir, "video.mp4");
@@ -1653,82 +1691,6 @@ public class VideoController(
     }
 
     // ── Asset model selection ─────────────────────────────────────────────────
-
-    /// <summary>
-    /// Logs semantic match quality between scene text and generated query and
-    /// auto-strengthens weak queries before asset fetch.
-    /// </summary>
-    private string TuneAndLogSceneQuery(
-        string phase,
-        int sceneIndex,
-        string role,
-        string model,
-        string? topic,
-        string? narration,
-        string query)
-    {
-        var textTokens = ExtractQueryTokens($"{topic} {narration}");
-        var queryTokens = ExtractQueryTokens(query);
-
-        var overlap = textTokens.Intersect(queryTokens, StringComparer.OrdinalIgnoreCase).ToList();
-        var score = textTokens.Count == 0 ? 1d : (double)overlap.Count / textTokens.Count;
-        var weakMatch = overlap.Count < 2 || score < 0.22d;
-        var isStockLikeModel =
-            model.Contains("pexels", StringComparison.OrdinalIgnoreCase) ||
-            model.Contains("unsplash", StringComparison.OrdinalIgnoreCase) ||
-            model.Contains("openverse", StringComparison.OrdinalIgnoreCase);
-
-        var tuned = query;
-        if (weakMatch && isStockLikeModel)
-        {
-            // Keep stock/video searches short with concrete visible terms from narration.
-            var fallback = string.Join(" ", textTokens.Take(4));
-            if (!string.IsNullOrWhiteSpace(fallback))
-                tuned = fallback.ToLowerInvariant();
-        }
-
-        logger.LogInformation(
-            "[SceneQueryMatch] phase={Phase} scene={SceneIndex} role={Role} model={Model} score={Score} overlap={OverlapCount} overlapTerms={OverlapTerms} weak={Weak} original={Original} tuned={Tuned}",
-            phase,
-            sceneIndex,
-            role,
-            model,
-            Math.Round(score, 2),
-            overlap.Count,
-            string.Join(" ", overlap.Take(6)),
-            weakMatch,
-            Cap(query, 180),
-            Cap(tuned, 180));
-
-        return tuned;
-    }
-
-    private static List<string> ExtractQueryTokens(string? text)
-    {
-        return (text ?? string.Empty)
-            .Split(QuerySplitChars, StringSplitOptions.RemoveEmptyEntries)
-            .Select(t => t.Trim().ToLowerInvariant())
-            .Where(t => t.Length > 2 && !QueryMatchStopWords.Contains(t))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    private static string ResolveSceneCategory(string? topic, string? narration, string? stockQuery, string? role)
-    {
-        var source = $"{topic} {role} {narration} {stockQuery}";
-        return SceneVideoQueryBuilder.GetSceneCategory(source);
-    }
-
-    private static (int VisibleObjectCount, int AbstractWordCount, bool IsSearchable) ResolveQueryQuality(string? stockQuery)
-    {
-        var q = SceneVideoQueryBuilder.ScoreQueryQuality(stockQuery);
-        return (q.VisibleObjectCount, q.AbstractWordCount, q.IsSearchable);
-    }
-
-    private static bool IsStockLikeModel(string model) =>
-        model.Contains("pexels", StringComparison.OrdinalIgnoreCase)
-        || model.Contains("unsplash", StringComparison.OrdinalIgnoreCase)
-        || model.Contains("openverse", StringComparison.OrdinalIgnoreCase);
 
     private static string GetAssetModel(string role, string? contentTone = null, int sceneIndex = -1, int sceneCount = 0, string? newsVisualStyle = null)
     {
@@ -1856,7 +1818,7 @@ public class VideoController(
     /// Falls back to placeholder image if all provider attempts fail.
     /// </summary>
     private async Task<string> FetchAssetWithQueryVariants(
-        AIAnimateContentCreation.Agents.Video.Contracts.SceneQueryVariants variants,
+        SceneQueryVariants variants,
         string path,
         string model,
         int cacheVariant)
@@ -1866,54 +1828,31 @@ public class VideoController(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        string? bestOutput = null;
-        var bestScore = int.MinValue;
-        var extension = model.Equals("pexels-video", StringComparison.OrdinalIgnoreCase) ? ".mp4" : Path.GetExtension(path);
-
-        for (var i = 0; i < candidates.Count; i++)
+        // Try candidates in priority order and stop at the first asset that actually downloads —
+        // scoring query vocabulary can't tell us which *asset* visually fits best, so downloading
+        // all three just to pick by query-text score wasted bandwidth/API calls for no real gain.
+        // PrimaryQuery is already the tuned query, so the common case resolves on the first try.
+        foreach (var query in candidates)
         {
-            var query = candidates[i];
-            var attemptPath = Path.Combine(
-                Path.GetDirectoryName(path) ?? string.Empty,
-                $"{Path.GetFileNameWithoutExtension(path)}_q{i + 1}{extension}");
-
             try
             {
-                string output;
                 if (model.Equals("pexels-video", StringComparison.OrdinalIgnoreCase))
                 {
-                    await videoAssetService.GenerateAndSaveAsync(query, attemptPath, cacheVariant + i);
-                    output = attemptPath;
+                    var outputPath = Path.ChangeExtension(path, ".mp4");
+                    await videoAssetService.GenerateAndSaveAsync(query, outputPath, cacheVariant++);
+                    if (System.IO.File.Exists(outputPath))
+                        return outputPath;
                 }
                 else
                 {
-                    output = await imageService.GenerateAndSaveAsync(query, attemptPath, model, cacheVariant + i);
-                }
-
-                var q = SceneVideoQueryBuilder.ScoreQueryQuality(query);
-                var score = (q.VisibleObjectCount * 2) - q.AbstractWordCount + (q.IsSearchable ? 2 : 0);
-                if (score > bestScore && System.IO.File.Exists(output))
-                {
-                    bestScore = score;
-                    bestOutput = output;
+                    var output = await imageService.GenerateAndSaveAsync(query, path, model, cacheVariant++);
+                    if (System.IO.File.Exists(output))
+                        return output;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Try next query candidate.
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(bestOutput) && System.IO.File.Exists(bestOutput))
-        {
-            try
-            {
-                System.IO.File.Copy(bestOutput, path, overwrite: true);
-                return path;
-            }
-            catch
-            {
-                return bestOutput;
+                logger.LogWarning(ex, "[AssetVariant] Failed model={Model} query={Query}", model, Cap(query, 120));
             }
         }
 
@@ -1946,8 +1885,8 @@ public class VideoController(
                            : model.StartsWith("unsplash")                                          ? "pexels"
                            : "pexels";
         var fallbackPrompt = model is "studio-3d" or "cinematic" or "cinematic-fast" or "pixar-3d"
-            ? SceneVideoQueryBuilder.ExtractFallbackQuery(prompt)   // AI prompts are too verbose for stock search
-            : SceneVideoQueryBuilder.ExtractFallbackQuery(prompt);
+            ? stockQueryAgent.ExtractFallbackQuery(prompt)   // AI prompts are too verbose for stock search
+            : stockQueryAgent.ExtractFallbackQuery(prompt);
 
         try { return await imageService.GenerateAndSaveAsync(fallbackPrompt, path, fallbackModel, cacheVariant + 1); }
         catch (Exception ex2)
