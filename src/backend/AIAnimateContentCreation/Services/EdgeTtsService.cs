@@ -13,11 +13,12 @@ namespace AIAnimateContentCreation.Services;
 /// Primary: Python edge-tts CLI (pip install edge-tts) — reliable, handles auth automatically.
 /// Fallback: WebSocket implementation.
 /// </summary>
-public class EdgeTtsService
+public class EdgeTtsService(IConfiguration config)
 {
-    private const string Token = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+    private string Token => config["EdgeTts:TrustedClientToken"]
+        ?? throw new InvalidOperationException("EdgeTts:TrustedClientToken is not configured.");
     private const string ChromiumVersion = "130.0.2849.68";
-    private const string WssBase =
+    private string WssBase =>
         "wss://speech.platform.bing.com/consumer/speech/synthesize/" +
         "realtimesynthesis/edge/v1/?TrustedClientToken=" + Token;
 
@@ -217,7 +218,7 @@ public class EdgeTtsService
 
     // ── WebSocket fallback ───────────────────────────────────────────────────
 
-    private static string GetSecMsGec()
+    private string GetSecMsGec()
     {
         var windowsEpoch = new DateTimeOffset(1601, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var ticks = (DateTimeOffset.UtcNow - windowsEpoch).Ticks;
@@ -226,7 +227,7 @@ public class EdgeTtsService
         return Convert.ToHexString(hash);
     }
 
-    private static async Task GenerateViaWebSocketAsync(string text, string outputPath, string edgeVoice, string ssmlLang)
+    private async Task GenerateViaWebSocketAsync(string text, string outputPath, string edgeVoice, string ssmlLang)
     {
         // Word boundary metadata: offset (100-ns ticks) + word text from JSON messages
         var wordMeta = new List<(string Word, long OffsetTicks, long DurationTicks)>();
