@@ -116,7 +116,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   isLoading       = signal(false);
   isLoadingLatest = signal(false);
   error           = signal('');
-  showOptions     = signal(false);
+  showOptions     = signal(true);
   activityLogs    = signal<string[]>([]);
 
   // Step 1 result → review screen

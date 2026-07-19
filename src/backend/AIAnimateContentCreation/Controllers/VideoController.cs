@@ -484,14 +484,9 @@ public class VideoController(
                         try { System.IO.File.Copy(newSource, imagePath, overwrite: true); } catch { }
                     }
 
-                    if (!System.IO.File.Exists(sceneVideoPath)
-                        && assetModel.Equals("pexels-video", StringComparison.OrdinalIgnoreCase)
-                        && System.IO.File.Exists(imagePath))
-                    {
-                        try { await videoService.CreatePreviewVideoFromImageAsync(new VideoCreatePreviewRequest(imagePath, sceneVideoPath, session.VideoMode)); } catch { }
-                    }
-
                 }
+
+                await EnsureScenePreviewVideoAsync(imagePath, sceneVideoPath, session.VideoMode, s.SceneIndex);
 
                 // ── Audio (always) ────────────────────────────────────────────────
                 await GenerateAudioWithFallback(s.Narration, audioPath, session.Voice, s.Language, s.SceneIndex);
@@ -532,12 +527,19 @@ public class VideoController(
             if (brandLogo != null)
             {
                 var lastImagePath = Path.Combine(sessionDir, "images", $"scene_{lastScene.SceneIndex + 1}.png");
+                var lastVideoPath = Path.Combine(sessionDir, "images", $"scene_{lastScene.SceneIndex + 1}.mp4");
                 await videoService.CreateBrandCardAsync(new VideoCreateBrandCardRequest(lastImagePath, brandLogo));
+                await EnsureScenePreviewVideoAsync(lastImagePath, lastVideoPath, session.VideoMode, lastScene.SceneIndex, overwrite: true);
                 lastScene.BrandLogoPath = brandLogo;
                 lastScene.SourcePath    = lastImagePath;
                 var lastIdx = previews.Length - 1;
                 if (previews[lastIdx] != null)
+                {
                     previews[lastIdx].ImageUrl = $"/generated/{request.SessionId}/images/scene_{lastScene.SceneIndex + 1}.png?v={assetVersion}";
+                    previews[lastIdx].SceneVideoUrl = System.IO.File.Exists(lastVideoPath)
+                        ? $"/generated/{request.SessionId}/images/scene_{lastScene.SceneIndex + 1}.mp4?v={assetVersion}"
+                        : null;
+                }
             }
         }
 
@@ -1297,6 +1299,15 @@ public class VideoController(
             !string.IsNullOrWhiteSpace(s.AiImagePrompt) ? s.AiImagePrompt : s.StockSearchQuery,
             imagePath, regenerateModel, cacheVariant);
 
+        if (System.IO.File.Exists(sceneVideoPath))
+        {
+            try { System.IO.File.Delete(sceneVideoPath); }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "[RegenerateImage] Could not delete stale scene clip for scene {SceneIndex}", s.SceneIndex);
+            }
+        }
+
         // If the scene was a placeholder, record the real model so future regenerations work
         if (string.Equals(s.ImageModel, "placeholder", StringComparison.OrdinalIgnoreCase))
             s.ImageModel = regenerateModel;
@@ -1323,6 +1334,8 @@ public class VideoController(
             try { System.IO.File.Copy(newSource, imagePath, overwrite: true); }
             catch { /* optional */ }
         }
+
+        await EnsureScenePreviewVideoAsync(imagePath, sceneVideoPath, session.VideoMode, s.SceneIndex);
 
         s.SourcePath = newSource;
         await SaveSessionAsync(sessionDir, session);
@@ -1466,6 +1479,41 @@ public class VideoController(
 
     // ── Upload a custom image for one scene ───────────────────────────────────
 
+    private async Task<bool> EnsureScenePreviewVideoAsync(
+        string imagePath,
+        string sceneVideoPath,
+        string videoMode,
+        int sceneIndex,
+        bool overwrite = false)
+    {
+        if (!System.IO.File.Exists(imagePath))
+            return false;
+
+        if (overwrite && System.IO.File.Exists(sceneVideoPath))
+        {
+            try { System.IO.File.Delete(sceneVideoPath); }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "[ScenePreview] Could not replace scene clip for scene {SceneIndex}", sceneIndex);
+            }
+        }
+
+        if (System.IO.File.Exists(sceneVideoPath))
+            return true;
+
+        try
+        {
+            await videoService.CreatePreviewVideoFromImageAsync(
+                new VideoCreatePreviewRequest(imagePath, sceneVideoPath, videoMode));
+            return System.IO.File.Exists(sceneVideoPath);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "[ScenePreview] Failed to create preview clip for scene {SceneIndex}", sceneIndex);
+            return false;
+        }
+    }
+
     [HttpPost("upload-image")]
     [RequestSizeLimit(50 * 1024 * 1024)]  // 50 MB
     public async Task<IActionResult> UploadImage(
@@ -1505,12 +1553,22 @@ public class VideoController(
         }
         else
         {
+            if (System.IO.File.Exists(videoPath))
+            {
+                try { System.IO.File.Delete(videoPath); }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "[UploadImage] Could not delete stale scene clip for scene {SceneIndex}", sceneIndex);
+                }
+            }
+
             await using (var fs = System.IO.File.Create(imagePath))
                 await file.CopyToAsync(fs);
 
             var (fitW, fitH) = VideoFormatProfile.GetCanvas(session.VideoMode);
             // contain=true: diagrams/infographics show in full — dark padding fills the rest of the frame
             await videoService.FitToSceneAsync(new VideoFitToSceneRequest(imagePath, fitW, fitH, true));
+            await EnsureScenePreviewVideoAsync(imagePath, videoPath, session.VideoMode, sceneIndex);
             scene.SourcePath = imagePath;
         }
 
@@ -1521,7 +1579,7 @@ public class VideoController(
         return Ok(new RegenerateImageResponse
         {
             ImageUrl = $"/generated/{sessionId}/images/scene_{sceneIndex + 1}.png?v={DateTime.UtcNow.Ticks}",
-            SceneVideoUrl = isVideoUpload
+            SceneVideoUrl = System.IO.File.Exists(videoPath)
                 ? $"/generated/{sessionId}/images/scene_{sceneIndex + 1}.mp4?v={DateTime.UtcNow.Ticks}"
                 : null
         });
@@ -1544,6 +1602,7 @@ public class VideoController(
 
         var newIndex  = session.Scenes.Count;
         var imagePath = Path.Combine(sessionDir, "images", $"scene_{newIndex + 1}.png");
+        var videoPath = Path.Combine(sessionDir, "images", $"scene_{newIndex + 1}.mp4");
         var audioPath = Path.Combine(sessionDir, "audio",  $"scene_{newIndex + 1}.mp3");
 
         // Image: use uploaded file or a placeholder
@@ -1564,6 +1623,7 @@ public class VideoController(
 
         // Audio
         await GenerateAudioWithFallback(narration, audioPath, session.Voice, session.Language, newIndex);
+        await EnsureScenePreviewVideoAsync(imagePath, videoPath, session.VideoMode, newIndex);
 
         session.Scenes.Add(new SessionSceneData
         {
@@ -1586,7 +1646,9 @@ public class VideoController(
             Role       = "Custom",
             Narration  = narration,
             ImageUrl   = $"/generated/{sessionId}/images/scene_{newIndex + 1}.png",
-            SceneVideoUrl = null,
+            SceneVideoUrl = System.IO.File.Exists(videoPath)
+                ? $"/generated/{sessionId}/images/scene_{newIndex + 1}.mp4"
+                : null,
             HasDiagram = false,
             ImageModel = file is { Length: > 0 }
                 ? GetAssetModel("Custom", session.ContentTone, newIndex, session.Scenes.Count + 1, session.NewsVisualStyle)
@@ -2083,5 +2145,3 @@ public class VideoController(
         return null;
     }
 }
-
-

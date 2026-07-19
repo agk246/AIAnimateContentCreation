@@ -21,6 +21,8 @@ This agent owns video rendering and assembly for generated scenes, and exposes a
 
 - `VideoCreationService`
 - Responsibility: orchestrates clip rendering, parallel scene processing, concat/final encode, and utility operations.
+- Still-image scene previews
+- Responsibility: controllers call `CreatePreviewVideoFromImageAsync` through `IVideoAgent` to create canonical `scene_N.mp4` clips for generated, uploaded, regenerated, and custom still-image scenes.
 
 ## Boundaries
 - Controllers and pipelines call only `IVideoAgent`.
