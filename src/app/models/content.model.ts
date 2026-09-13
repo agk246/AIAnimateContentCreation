@@ -275,16 +275,18 @@ export interface SceneClaimCheck {
   supportedByResearch: boolean;
 }
 
+export interface SceneValidationWarning {
+  scene_number: number;
+  code:         string;
+  severity:     string;
+  message:      string;
+}
+
 export interface PrepareResponse {
   session_id:           string;
   scenes:               ScenePreview[];
   content:              ContentResponse;
-  validation_warnings?: Array<{
-    scene_number: number;
-    code: string;
-    severity: string;
-    message: string;
-  }>;
+  validation_warnings?: SceneValidationWarning[];
   scene_accuracy_checks?: SceneAccuracyCheck[];
   quality_score?: number;
   quality_passed?: boolean;

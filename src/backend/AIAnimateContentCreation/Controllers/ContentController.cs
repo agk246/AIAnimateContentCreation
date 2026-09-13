@@ -16,7 +16,8 @@ public class ContentController(
     ISceneAgent sceneAgent,
     VisionAiService visionAiService,
     IResearchAgent researchAgent,
-    IFactExtractionAgent factExtractionAgent) : ControllerBase
+    IFactExtractionAgent factExtractionAgent,
+    SceneValidationService sceneValidator) : ControllerBase
 {
     private IActionResult? ValidateVideoMode(string? videoMode, string? videoRatio, out string normalizedMode)
     {
@@ -289,5 +290,22 @@ public class ContentController(
             imageModel: imageModel);
 
         return Ok(new { analysis, script = result });
+    }
+
+    /// <summary>
+    /// POST /api/content/validate-scenes
+    /// Runs scene validation rules against the supplied ContentResponse.
+    /// Returns the same warning structure produced by the pipeline after generation,
+    /// allowing clients to re-validate scenes after manual edits without re-running
+    /// the full pipeline.
+    /// </summary>
+    [HttpPost("validate-scenes")]
+    public IActionResult ValidateScenes([FromBody] ContentResponse content)
+    {
+        if (content?.SceneBreakdown == null || content.SceneBreakdown.Count == 0)
+            return BadRequest(new { error = "Content with at least one scene is required." });
+
+        var warnings = sceneValidator.Validate(content);
+        return Ok(new { warnings });
     }
 }

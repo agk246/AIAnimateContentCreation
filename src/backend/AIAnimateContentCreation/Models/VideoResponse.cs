@@ -429,10 +429,22 @@ public class SessionData
 
 // ── Scene validation ──────────────────────────────────────────────────────────
 
+/// <summary>Severity level constants for <see cref="SceneValidationWarning"/>.</summary>
+public static class ValidationSeverity
+{
+    public const string Warning = "warning";
+    public const string Error   = "error";
+    public const string Info    = "info";
+}
+
 public record SceneValidationWarning(
-    int SceneIndex,
-    string Rule,
-    string Detail);
+    [property: JsonPropertyName("scene_number")] int SceneIndex,
+    [property: JsonPropertyName("code")]         string Rule,
+    [property: JsonPropertyName("message")]      string Detail)
+{
+    [JsonPropertyName("severity")]
+    public string Severity { get; init; } = ValidationSeverity.Warning;
+}
 
 // ── Scene continuity context ──────────────────────────────────────────────────
 

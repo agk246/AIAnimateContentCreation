@@ -4,6 +4,7 @@ import { Observable, map } from 'rxjs';
 import {
   ContentOnlyResponse, ContentRequest, ContentResponse,
   RawContentResponse, ChatRefineRequest, ChatRefineResponse,
+  SceneValidationWarning,
 } from '../models/content.model';
 
 @Injectable({ providedIn: 'root' })
@@ -38,6 +39,13 @@ export class ContentGenerationService {
         research_sources:     [] as string[],
         research_context:     '',
       }))
+    );
+  }
+
+  validateScenes(content: ContentResponse): Observable<{ warnings: SceneValidationWarning[] }> {
+    return this.http.post<{ warnings: SceneValidationWarning[] }>(
+      `${this.baseUrl}/content/validate-scenes`,
+      content
     );
   }
 }
