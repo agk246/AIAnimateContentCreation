@@ -26,6 +26,66 @@
     </div>
   </div>
 
+  @if (content.title_options?.length || content.pinned_comment_prompt || content.youtube_chapters?.length) {
+    <div class="grid lg:grid-cols-3 gap-4">
+      @if (content.title_options?.length) {
+        <div class="bg-white/5 border border-white/10 rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">T</span>
+              <span class="text-xs font-semibold text-white/60 uppercase tracking-wider">Title Options</span>
+            </div>
+            <button (click)="copy((content.title_options ?? []).join('\n'), 'titles')"
+              class="text-xs text-purple-400/60 hover:text-purple-400 transition-colors">
+              {{ copiedKey() === 'titles' ? 'âœ“ Copied!' : 'Copy all' }}
+            </button>
+          </div>
+          <div class="space-y-3">
+            @for (title of content.title_options ?? []; track title) {
+              <p class="text-white/85 text-sm leading-snug">{{ title }}</p>
+            }
+          </div>
+        </div>
+      }
+
+      @if (content.pinned_comment_prompt) {
+        <div class="bg-white/5 border border-white/10 rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">?</span>
+              <span class="text-xs font-semibold text-white/60 uppercase tracking-wider">Pinned Comment</span>
+            </div>
+            <button (click)="copy(content.pinned_comment_prompt!, 'pinned')"
+              class="text-xs text-purple-400/60 hover:text-purple-400 transition-colors">
+              {{ copiedKey() === 'pinned' ? 'âœ“ Copied!' : 'Copy' }}
+            </button>
+          </div>
+          <p class="text-white/85 text-sm leading-relaxed">{{ content.pinned_comment_prompt }}</p>
+        </div>
+      }
+
+      @if (content.youtube_chapters?.length) {
+        <div class="bg-white/5 border border-white/10 rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">00</span>
+              <span class="text-xs font-semibold text-white/60 uppercase tracking-wider">YouTube Chapters</span>
+            </div>
+            <button (click)="copy((content.youtube_chapters ?? []).join('\n'), 'chapters')"
+              class="text-xs text-purple-400/60 hover:text-purple-400 transition-colors">
+              {{ copiedKey() === 'chapters' ? 'âœ“ Copied!' : 'Copy all' }}
+            </button>
+          </div>
+          <div class="space-y-2">
+            @for (chapter of content.youtube_chapters ?? []; track chapter) {
+              <p class="text-white/75 text-sm leading-snug">{{ chapter }}</p>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  }
+
   <!-- Short Story -->
   <div class="bg-white/5 border border-white/10 rounded-2xl p-6">
     <div class="flex items-center gap-2 mb-3">

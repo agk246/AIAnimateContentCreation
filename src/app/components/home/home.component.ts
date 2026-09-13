@@ -1724,17 +1724,24 @@ export class HomeComponent implements OnInit, OnDestroy {
     const content = this.videoResult()?.content ?? this.result();
     if (!content) return;
 
-    this.ytTitle = content.viral_hook || content.thumbnail_text || this.topic;
+    this.ytTitle = content.title_options?.[0] || content.viral_hook || content.thumbnail_text || this.topic;
 
     const base    = content.youtube_shorts_description || '';
     const analogy = content.analogy_description
       ? `\n\n📌 Real-World Analogy:\n${content.analogy_description}`
       : '';
 
+    const chapters = content.youtube_chapters?.length
+      ? `\n\nChapters:\n${content.youtube_chapters.join('\n')}`
+      : '';
+    const pinnedComment = content.pinned_comment_prompt
+      ? `\n\nPinned comment:\n${content.pinned_comment_prompt}`
+      : '';
+
     const tags = (content.hashtags || []).map(h => h.startsWith('#') ? h : `#${h}`);
     const hashtagLine = tags.length ? `\n\n${tags.join(' ')}` : '';
 
-    this.ytDescription = base + analogy + hashtagLine;
+    this.ytDescription = base + chapters + analogy + pinnedComment + hashtagLine;
     this.ytTags = tags.map(h => h.replace('#', '')).join(', ');
 
     this.showYtUpload.set(true);

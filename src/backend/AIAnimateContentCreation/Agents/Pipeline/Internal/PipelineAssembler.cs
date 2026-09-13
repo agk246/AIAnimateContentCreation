@@ -40,6 +40,9 @@ internal static class PipelineAssembler
             ShortStoryExplanation    = plan.NarrativeTheme,
             InstagramCaption         = BuildInstagramCaption(ctx.Intent!.Topic, scenes, plan.NarrativeTheme),
             YouTubeShortsDescription = BuildYouTubeDescription(ctx.Intent!.Topic, scenes, plan.NarrativeTheme),
+            TitleOptions             = BuildTitleOptions(ctx.Intent!.Topic),
+            PinnedCommentPrompt      = BuildPinnedComment(ctx.Intent!.Topic),
+            YouTubeChapters          = BuildChapters(scenes),
             AnalogyDescription       = BuildAnalogyDescription(scenes),
             Hashtags                 = BuildHashtags(ctx.Intent!.Topic, scenes),
             BackgroundMusicMood      = MapMoodFromArc(plan.StoryArc),
@@ -59,10 +62,18 @@ internal static class PipelineAssembler
 
     private static string BuildThumbnailText(string topic)
     {
-        var words = topic.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return words.Length <= 3
-            ? topic.ToUpperInvariant()
-            : string.Join(" ", words.Take(3)).ToUpperInvariant() + "…";
+        var words = topic
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => new string(w.Where(char.IsLetterOrDigit).ToArray()))
+            .Where(w => w.Length > 0)
+            .Take(2)
+            .Select(w => w.ToUpperInvariant())
+            .ToList();
+
+        while (words.Count < 2)
+            words.Add(words.Count == 0 ? "AI" : "EXPLAINED");
+
+        return string.Join(" ", words.Append("NOW").Take(3));
     }
 
     private static string BuildInstagramCaption(string topic, List<SceneModel> scenes, string narrativeTheme)
@@ -76,7 +87,53 @@ internal static class PipelineAssembler
     {
         var concept = scenes.FirstOrDefault(s => s.Role.Equals("Concept", StringComparison.OrdinalIgnoreCase))?.Narration
             ?? $"This video explains {topic}.";
-        return $"{FirstSentence(concept)} {narrativeTheme}. Watch to see the flow, the key mistake to avoid, and the real-world example that makes it click.";
+        var summary = $"{FirstSentence(concept)} {narrativeTheme}. Watch for the concrete workflow, key timestamps, and the real-world example that makes {topic} clear.";
+        var chapters = string.Join(Environment.NewLine, BuildChapters(scenes));
+        var hashtags = string.Join(" ", BuildHashtags(topic, scenes).Select(tag => tag.StartsWith('#') ? tag : $"#{tag}"));
+
+        return $"{summary}{Environment.NewLine}{Environment.NewLine}Chapters:{Environment.NewLine}{chapters}{Environment.NewLine}{Environment.NewLine}{hashtags}";
+    }
+
+    private static List<string> BuildTitleOptions(string topic)
+    {
+        var cleanTopic = string.IsNullOrWhiteSpace(topic) ? "AI Explained" : ToTitleCase(topic);
+        return
+        [
+            $"{cleanTopic}: What It Means And Why It Matters",
+            $"Is {cleanTopic} The Next Big AI Shift?",
+            $"{cleanTopic} Explained With Real Examples"
+        ];
+    }
+
+    private static string BuildPinnedComment(string topic) =>
+        $"Would you use {topic} to replace creative work, or only to assist it? Tell me why.";
+
+    private static List<string> BuildChapters(List<SceneModel> scenes)
+    {
+        if (scenes.Count == 0)
+            return ["00:00 - Introduction"];
+
+        var elapsedSeconds = 0;
+        var chapters = new List<string>();
+        foreach (var scene in scenes.OrderBy(s => s.SceneNumber))
+        {
+            var role = string.IsNullOrWhiteSpace(scene.Role) ? $"Scene {scene.SceneNumber}" : scene.Role.Trim();
+            chapters.Add($"{elapsedSeconds / 60:00}:{elapsedSeconds % 60:00} - {role}");
+            elapsedSeconds += ParseDurationSeconds(scene.Duration);
+        }
+
+        return chapters;
+    }
+
+    private static int ParseDurationSeconds(string? duration)
+    {
+        if (string.IsNullOrWhiteSpace(duration))
+            return 15;
+
+        var match = System.Text.RegularExpressions.Regex.Match(duration, @"\d+");
+        return match.Success && int.TryParse(match.Value, out var seconds) && seconds > 0
+            ? seconds
+            : 15;
     }
 
     private static string? BuildAnalogyDescription(List<SceneModel> scenes)
@@ -89,23 +146,34 @@ internal static class PipelineAssembler
 
     private static List<string> BuildHashtags(string topic, List<SceneModel> scenes)
     {
-        var tags = new List<string> { "#AI", "#MachineLearning" };
+        var tags = new List<string>();
 
         var topicWords = topic
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .Where(w => w.Length >= 4)
             .Select(NormalizeHashtagToken)
             .Where(w => w.Length > 0)
-            .Take(3)
+            .Take(4)
             .Select(w => $"#{w}");
         tags.AddRange(topicWords);
 
-        if (scenes.Any(s => s.Role.Equals("Mechanics", StringComparison.OrdinalIgnoreCase)))
+        if (tags.Count < 3 && scenes.Any(s => s.Role.Equals("Mechanics", StringComparison.OrdinalIgnoreCase)))
             tags.Add("#DataEngineering");
-        if (scenes.Any(s => s.Role.Equals("Examples", StringComparison.OrdinalIgnoreCase)))
+        if (tags.Count < 3 && scenes.Any(s => s.Role.Equals("Examples", StringComparison.OrdinalIgnoreCase)))
             tags.Add("#TechExplained");
+        foreach (var fallback in new[] { "#AIExplained", "#AITutorial", "#TechExplained" })
+        {
+            if (tags.Count >= 3)
+                break;
 
-        return tags.Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToList();
+            tags.Add(fallback);
+        }
+
+        return tags
+            .Where(tag => tag.Length <= 26)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(5)
+            .ToList();
     }
 
     private static string FirstSentence(string text) =>
@@ -121,4 +189,9 @@ internal static class PipelineAssembler
         var chars = token.Where(char.IsLetterOrDigit).ToArray();
         return chars.Length == 0 ? string.Empty : new string(chars);
     }
+
+    private static string ToTitleCase(string value) =>
+        string.Join(' ', value
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => char.ToUpperInvariant(word[0]) + word[1..].ToLowerInvariant()));
 }

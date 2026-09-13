@@ -4,7 +4,7 @@
 
 {{CTX_PREFIX}}{{CONTINUITY_BLOCK}}Topic: {{TOPIC}}
 
-TARGET: 2-3 minute video (300-450 words total narration across ALL scenes combined).
+TARGET: {{TARGET_DURATION_SECS}} second video ({{TARGET_MINUTES}} minutes, {{TARGET_WORD_MIN}}-{{TARGET_WORD_MAX}} words total narration across ALL scenes combined).
 Choose EXACTLY as many scenes as needed to fully cover the topic - no more, no less.
 Typical range: 8-13 scenes. Do NOT pad with filler. Do NOT cut content that matters.
 
@@ -24,7 +24,7 @@ Scene 12 -> Takeaways    (3 numbered action verbs - 35-45 words)
 Scene 13 -> CTA          (topic-specific follow prompt - 15-20 words)
 
 WORD BUDGET RULE: Every scene narration must be 40-70 words. No scene shorter than 40 words.
-Total narration across all scenes: 300-450 words.
+Total narration across all scenes: {{TARGET_WORD_MIN}}-{{TARGET_WORD_MAX}} words.
 
 KNOWLEDGE COMPRESSION: Each scene teaches ONE idea only. No scene may cover two concepts.
 

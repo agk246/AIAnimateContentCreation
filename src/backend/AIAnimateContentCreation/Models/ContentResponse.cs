@@ -46,6 +46,15 @@ public class ContentResponse
     [JsonPropertyName("youtube_shorts_description")]
     public string YouTubeShortsDescription { get; set; } = string.Empty;
 
+    [JsonPropertyName("title_options")]
+    public List<string> TitleOptions { get; set; } = [];
+
+    [JsonPropertyName("pinned_comment_prompt")]
+    public string PinnedCommentPrompt { get; set; } = string.Empty;
+
+    [JsonPropertyName("youtube_chapters")]
+    public List<string> YouTubeChapters { get; set; } = [];
+
     /// <summary>2-3 line everyday analogy for the video description. Null for non-educational tones.</summary>
     [JsonPropertyName("analogy_description")]
     public string? AnalogyDescription { get; set; }

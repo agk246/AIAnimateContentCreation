@@ -35,6 +35,10 @@ public class ContentAiService(
             : researchContext;
         // ── Continuity block injected at the top of every user message ────────
         var continuityBlock = BuildContinuityBlock(continuity);
+        var targetWords = Math.Max(60, targetDurationSecs * 150 / 60);
+        var targetWordMin = Math.Max(40, (int)Math.Round(targetWords * 0.9));
+        var targetWordMax = Math.Max(targetWordMin + 20, (int)Math.Round(targetWords * 1.1));
+        var targetMinutes = targetDurationSecs / 60.0;
 
         // Mentor tone always generates a fixed 13-scene deep-teaching structure
         if (contentTone.Equals("mentor", StringComparison.OrdinalIgnoreCase))
@@ -44,6 +48,10 @@ public class ContentAiService(
                 .Replace("{{CTX_PREFIX}}", ctxPrefixMentor, StringComparison.Ordinal)
                 .Replace("{{CONTINUITY_BLOCK}}", continuityBlock, StringComparison.Ordinal)
                 .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
+                .Replace("{{TARGET_DURATION_SECS}}", targetDurationSecs.ToString(), StringComparison.Ordinal)
+                .Replace("{{TARGET_MINUTES}}", targetMinutes.ToString("F1"), StringComparison.Ordinal)
+                .Replace("{{TARGET_WORD_MIN}}", targetWordMin.ToString(), StringComparison.Ordinal)
+                .Replace("{{TARGET_WORD_MAX}}", targetWordMax.ToString(), StringComparison.Ordinal)
                 .Replace("{{TONE_INSTRUCTION}}", BuildToneInstruction(contentTone), StringComparison.Ordinal)
                 .Replace("{{LANGUAGE_INSTRUCTION}}", BuildLanguageInstruction(language), StringComparison.Ordinal);
         }
@@ -90,6 +98,8 @@ public class ContentAiService(
                     .Replace("{{SCENE_PLAN_SECTION}}", scenePlanSection + Environment.NewLine, StringComparison.Ordinal)
                     .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
                     .Replace("{{TOTAL_SCENES}}", totalScenes.ToString(), StringComparison.Ordinal)
+                    .Replace("{{WORDS_PER_SCENE_MIN}}", Math.Max(25, targetWordMin / totalScenes).ToString(), StringComparison.Ordinal)
+                    .Replace("{{WORDS_PER_SCENE_MAX}}", Math.Max(35, targetWordMax / totalScenes).ToString(), StringComparison.Ordinal)
                     .Replace("{{TONE_INSTRUCTION}}", BuildToneInstruction(contentTone), StringComparison.Ordinal)
                     .Replace("{{LANGUAGE_INSTRUCTION}}", BuildLanguageInstruction(language), StringComparison.Ordinal);
             }
@@ -98,6 +108,10 @@ public class ContentAiService(
                 .Replace("{{CTX_PREFIX}}", ctxPrefixEdu, StringComparison.Ordinal)
                 .Replace("{{CONTINUITY_BLOCK}}", continuityBlock, StringComparison.Ordinal)
                 .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
+                .Replace("{{TARGET_DURATION_SECS}}", targetDurationSecs.ToString(), StringComparison.Ordinal)
+                .Replace("{{TARGET_MINUTES}}", targetMinutes.ToString("F1"), StringComparison.Ordinal)
+                .Replace("{{TARGET_WORD_MIN}}", targetWordMin.ToString(), StringComparison.Ordinal)
+                .Replace("{{TARGET_WORD_MAX}}", targetWordMax.ToString(), StringComparison.Ordinal)
                 .Replace("{{TONE_INSTRUCTION}}", BuildToneInstruction(contentTone), StringComparison.Ordinal)
                 .Replace("{{LANGUAGE_INSTRUCTION}}", BuildLanguageInstruction(language), StringComparison.Ordinal);
         }
@@ -578,6 +592,154 @@ public class ContentAiService(
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
+    private static ContentResponse NormalizeYouTubeMetadata(ContentResponse response, string topic)
+    {
+        response.ThumbnailText = NormalizeThumbnailText(response.ThumbnailText, topic);
+        response.Hashtags = NormalizeTargetHashtags(response.Hashtags, topic);
+
+        if (response.TitleOptions is null || response.TitleOptions.Count == 0)
+        {
+            var cleanTopic = string.IsNullOrWhiteSpace(topic) ? "This Topic" : ToTitleCase(topic.Trim());
+            response.TitleOptions =
+            [
+                $"{cleanTopic}: What It Means And Why It Matters",
+                $"Is {cleanTopic} The Next Big AI Shift?",
+                $"{cleanTopic} Explained With Real Examples"
+            ];
+        }
+
+        if (string.IsNullOrWhiteSpace(response.PinnedCommentPrompt))
+        {
+            var cleanTopic = string.IsNullOrWhiteSpace(topic) ? "this idea" : topic.Trim();
+            response.PinnedCommentPrompt = $"Would you use {cleanTopic} to replace creative work, or only to assist it? Tell me why.";
+        }
+
+        if (response.YouTubeChapters is null || response.YouTubeChapters.Count == 0)
+        {
+            response.YouTubeChapters = BuildChaptersFromScenes(response.SceneBreakdown);
+        }
+
+        return response;
+    }
+
+    private static string NormalizeThumbnailText(string? thumbnailText, string topic)
+    {
+        var words = (thumbnailText ?? string.Empty)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => new string(w.Where(char.IsLetterOrDigit).ToArray()))
+            .Where(w => !string.IsNullOrWhiteSpace(w))
+            .Take(3)
+            .Select(w => w.ToUpperInvariant())
+            .ToList();
+
+        if (words.Count == 3)
+            return string.Join(' ', words);
+
+        var topicWords = (topic ?? string.Empty)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => new string(w.Where(char.IsLetterOrDigit).ToArray()))
+            .Where(w => w.Length > 2)
+            .Select(w => w.ToUpperInvariant())
+            .Take(2)
+            .ToList();
+
+        while (topicWords.Count < 2)
+            topicWords.Add(topicWords.Count == 0 ? "AI" : "EXPLAINED");
+
+        return string.Join(' ', topicWords.Append("NOW").Take(3));
+    }
+
+    private static List<string> NormalizeTargetHashtags(List<string>? hashtags, string topic)
+    {
+        var banned = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "viral", "trending", "fyp", "content", "post", "video", "like", "follow", "share"
+        };
+
+        var cleaned = (hashtags ?? [])
+            .Select(tag => tag.Trim().TrimStart('#').ToLowerInvariant())
+            .Select(tag => new string(tag.Where(char.IsLetterOrDigit).ToArray()))
+            .Where(tag => tag.Length is > 1 and <= 25 && !banned.Contains(tag))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(5)
+            .ToList();
+
+        foreach (var fallback in BuildFallbackHashtags(topic))
+        {
+            if (cleaned.Count >= 3)
+                break;
+
+            if (!cleaned.Contains(fallback, StringComparer.OrdinalIgnoreCase))
+                cleaned.Add(fallback);
+        }
+
+        return cleaned.Take(5).ToList();
+    }
+
+    private static IEnumerable<string> BuildFallbackHashtags(string topic)
+    {
+        var topicWords = (topic ?? string.Empty)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => new string(w.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant())
+            .Where(w => w.Length > 2)
+            .Take(3)
+            .ToList();
+
+        if (topicWords.Count > 0)
+            yield return string.Concat(topicWords);
+
+        foreach (var word in topicWords)
+            yield return word;
+
+        yield return "aitutorial";
+        yield return "explained";
+    }
+
+    private static List<string> BuildChaptersFromScenes(IReadOnlyList<Scene> scenes)
+    {
+        if (scenes.Count == 0)
+            return ["00:00 - Introduction"];
+
+        var chapters = new List<string>(scenes.Count);
+        var elapsedSeconds = 0;
+
+        foreach (var scene in scenes.OrderBy(s => s.SceneNumber))
+        {
+            var label = string.IsNullOrWhiteSpace(scene.Role) ? $"Scene {scene.SceneNumber}" : scene.Role.Trim();
+            chapters.Add($"{FormatChapterTime(elapsedSeconds)} - {label}");
+            elapsedSeconds += ParseDurationSeconds(scene.Duration);
+        }
+
+        return chapters;
+    }
+
+    private static int ParseDurationSeconds(string? duration)
+    {
+        if (string.IsNullOrWhiteSpace(duration))
+            return 15;
+
+        var match = System.Text.RegularExpressions.Regex.Match(duration, @"\d+");
+        return match.Success && int.TryParse(match.Value, out var seconds) && seconds > 0
+            ? seconds
+            : 15;
+    }
+
+    private static string FormatChapterTime(int totalSeconds)
+    {
+        var minutes = Math.Max(0, totalSeconds) / 60;
+        var seconds = Math.Max(0, totalSeconds) % 60;
+        return $"{minutes:00}:{seconds:00}";
+    }
+
+    private static string ToTitleCase(string value)
+    {
+        return string.Join(' ', value
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => word.Length == 0
+                ? word
+                : char.ToUpperInvariant(word[0]) + word[1..].ToLowerInvariant()));
+    }
+
     // ── Continuity helpers ────────────────────────────────────────────────────
 
     /// <summary>
@@ -849,8 +1011,10 @@ public class ContentAiService(
             """,
             text);
 
-        return JsonSerializer.Deserialize<ContentResponse>(text, JsonOptions)
+        var result = JsonSerializer.Deserialize<ContentResponse>(text, JsonOptions)
             ?? throw new InvalidOperationException("Failed to deserialize content response.");
+
+        return NormalizeYouTubeMetadata(result, topic);
     }
 }
 

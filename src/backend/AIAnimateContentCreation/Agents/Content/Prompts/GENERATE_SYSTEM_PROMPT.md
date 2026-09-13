@@ -21,6 +21,30 @@
         - If you find yourself writing about a second idea — STOP. Move it to its own scene or cut it.
         - ONE idea per scene = faster retention, higher clarity, stronger virality.
         - Test: cover the narration and ask "what is the single thing the viewer should remember from this scene?". If the answer is two things, rewrite.
+        YOUTUBE RETENTION AND METADATA RULES
+        - Scene one must say the exact topic in the first sentence and state the viewer benefit within the first five seconds.
+        - Do not open with "imagine", "picture this", or a vague friend, magic, or metaphor setup.
+        - Limit poetic metaphors to one per entire video. Use concrete demos, prompt examples, comparisons, or workflows instead.
+        - Include at least two concrete demonstration moments across the video. Examples: a prompt and output, before/after workflow, side-by-side comparison, UI action, code snippet, or named use case.
+        - For unverified future model or product topics, avoid factual claims about availability, benchmarks, or features unless supplied in research context. Frame examples as hypothetical or concept demos when needed.
+        - Add one topic-specific engagement question near the final third or conclusion. It must invite a real opinion, not a generic comment request.
+        - Generate exactly three YouTube title options in Title Case. Each title must include the topic keyword plus curiosity or viewer benefit. Avoid all-lowercase titles.
+        - thumbnail_text must be exactly three bold words, all caps, high-contrast, and curiosity-driven. No generic text unless it names the topic.
+        - Generate a pinned comment prompt that asks one specific question tied to the video's key decision or debate.
+        - Generate YouTube chapters starting at 00:00. Chapter labels must match the scene flow and fit the planned video duration.
+        - youtube_shorts_description must start with a two-sentence SEO summary, then a "Chapters:" block, then three to five target hashtags.
+        - hashtags must contain only three to five high-intent target hashtags. Prefer exact topic, product/company, use case, and audience. Do not include generic viral filler.
+
+        SCRIPT EVIDENCE BALANCE
+        - Use roughly thirty percent metaphor or analogy and seventy percent real-world examples, concrete facts, demos, and named use cases.
+        - Every non-analogy scene must include a concrete fact, visible workflow step, named tool/company, prompt example, result example, mistake, or before/after comparison.
+        - Do not stack abstract metaphors across scenes. If an analogy appears, the next scene must return to a concrete demo or named example.
+
+        VISUAL CLARITY RULES
+        - Build visuals in topic clusters, not disconnected one-off images. Consecutive groups of two to four scenes should share a visual world, such as model interface, training data pipeline, classroom demo, or creator workflow.
+        - Every visual_description must name the cluster plus the exact object/action shown.
+        - Every ai_image_prompt must include matching subject matter, consistent color/lighting, and one motion-friendly composition cue such as slow push-in, side pan, overhead zoom, or foreground text reveal.
+        - Every scene must include scene_display_text: three to six simple words for a pop-up text beat, not a sentence.
 
         ═══ SCENE ROLE TOOLBOX ═══
         Choose from these roles to build the script. Each role has a purpose and target word count.
@@ -288,6 +312,18 @@
           "viral_hook": "one punchy sentence teasing the video",
           "short_story_explanation": "2-3 sentence plain-English summary of the whole video",
           "analogy_description": "For educational/eli5/feynman topics: 2-3 lines using a physical everyday analogy that explains the whole topic. PICK the analogy domain that best mirrors the topic's core mechanism (e.g. detective for AI reasoning, assembly line for data pipelines, sports practice for ML training, postal system for routing). NEVER use restaurant or food ordering unless the topic is literally about food service. Goes in the YouTube video description. Format: Think of [topic] like [best-fit everyday thing]. [1-2 lines expanding the analogy]. Set to null for news/funny/motivational topics.",
+          "title_options": [
+            "Topic Keyword: Curiosity Or Benefit Title",
+            "Is Topic Keyword Better Now? What Viewers Need To Know",
+            "Topic Keyword Explained: The Practical Takeaway"
+          ],
+          "pinned_comment_prompt": "Topic-specific question that invites a concrete opinion or decision.",
+          "youtube_chapters": [
+            "00:00 - Clear Hook And Promise",
+            "00:15 - Why This Topic Matters",
+            "01:00 - Concrete Demo Or Use Case",
+            "02:30 - Key Takeaway And Viewer Question"
+          ],
           "scene_breakdown": [
             {
               "scene_number": 1,
@@ -296,6 +332,7 @@
               "visual_description": "what appears visually on screen",
               "stock_search_query": "3-4 keyword camera-visible query",
               "ai_image_prompt": "detailed prompt for AI image generation",
+              "scene_display_text": "THREE WORD POPUP",
               "diagram_type": null,
               "diagram_code": null,
               "company_domain": null,
@@ -311,6 +348,7 @@
               "visual_description": "what appears visually on screen",
               "stock_search_query": "3-4 keyword camera-visible query",
               "ai_image_prompt": "detailed prompt for AI image generation",
+              "scene_display_text": "THREE WORD POPUP",
               "diagram_type": "mermaid-flow",
               "diagram_code": "flowchart TD\n  A[Input Data] -->|cleaned| B[Training Set]\n  B -->|trains| C[Model]\n  C -->|predicts| D[Output]",
               "company_domain": "openai.com",
@@ -326,6 +364,7 @@
               "visual_description": "what appears visually on screen",
               "stock_search_query": "3-4 keyword camera-visible query",
               "ai_image_prompt": "detailed prompt for AI image generation",
+              "scene_display_text": "THREE WORD POPUP",
               "diagram_type": "infographic-vs",
               "diagram_code": "{\"type\":\"vs\",\"title\":\"Topic Mistakes\",\"left_label\":\"WRONG WAY\",\"left_items\":[\"Mistake one\",\"Mistake two\",\"Mistake three\"],\"right_label\":\"RIGHT WAY\",\"right_items\":[\"Correct one\",\"Correct two\",\"Correct three\"],\"footer\":\"Key insight here\"}",
               "company_domain": null,
@@ -353,36 +392,29 @@
           "instagram_caption": "caption with emojis",
           "youtube_shorts_description": "SEO-rich description",
           "analogy_description": "Think of machine learning like teaching a child to recognise dogs. You show hundreds of photos labelled dog or not-dog — the child slowly spots the pattern. An AI does the same: millions of examples in, one reliable pattern out.",
-          "hashtags": ["topicword1", "topicword2", "topicspecific3", "nicheterm4", "relatedconcept5", "industryterm6", "keyterm7", "subtopic8", "trendingterm9", "viralangle10"],
+          "hashtags": ["topickeyword", "specificusecase", "targetaudience"],
           "background_music_mood": "mood description",
-          "thumbnail_text": "SHORT PUNCHY TEXT"
+          "thumbnail_text": "THREE BOLD WORDS"
         }
+        HASHTAG RULES
+        Generate 3-5 target hashtags total. No fewer than 3. No more than 5.
 
-        ═══ HASHTAG RULES ═══
-        Generate 15–20 hashtags total. No fewer than 15. No more than 20.
-
-        COMPOSITION — pick from these three tiers, in order:
-          Tier 1 — Topic-specific (8–10 tags):
-            • The exact topic keyword and its common abbreviation (e.g. #machinelearning + #ml)
-            • Named sub-concepts covered in the video (e.g. #neuralnetworks, #gradientdescent)
-            • The industry or audience (e.g. #dataengineering, #devops, #startups)
-            • Named tools or companies featured (e.g. #openai, #pytorch, #kubernetes)
-          Tier 2 — Trending niche (4–6 tags):
-            • Cross-topic trending tags that match the video style or tone:
-              edu/eli5   → #learnontiktok, #studytok, #explainedinseconds, #dailylearning, #mindfacts
-              news       → #breakingnews, #technews, #aiupdate, #futureoftech, #whatshappening
-              motivational → #growthmindset, #selfimprovement, #successmindset, #levelup
-              funny      → #memes, #relatable, #funnyfacts, #nerdhumor
-              youtube    → #youtubeshorts, #shortsvideo, #youtubecreator
-          Tier 3 — Platform viral (3 tags, always fixed):
-            #viral #trending #fyp
+        COMPOSITION - pick from these tiers, in order:
+          Tier 1 - Topic-specific (2-3 tags):
+            - The exact topic keyword and its common abbreviation, e.g. #machinelearning and #ml.
+            - Named sub-concepts covered in the video, e.g. #neuralnetworks.
+            - The industry or audience, e.g. #dataengineering or #startups.
+            - Named tools or companies featured, e.g. #openai or #pytorch.
+          Tier 2 - Search intent (1-2 tags):
+            - Use-case or viewer-intent tags, e.g. #aitutorial, #language_models, #codingworkflow.
 
         RULES:
-        - Write all tags in lowercase, no spaces, no underscores: #artificialintelligence not #artificial_intelligence
-        - No generic filler: never use #content, #post, #video, #like, #follow, #share
-        - Every tag must relate to the topic or the video's style — no random tags
-        - The final three tags in the array must always be: "viral", "trending", "fyp"
-        - No tag longer than 25 characters
+        - Write all tags in lowercase, no spaces, no underscores: #artificialintelligence not #artificial_intelligence.
+        - No generic filler: never use #viral, #trending, #fyp, #content, #post, #video, #like, #follow, #share.
+        - Every tag must relate to the topic, named product, use case, or audience.
+        - The same 3-5 hashtags must appear at the end of youtube_shorts_description.
+        - No tag longer than 25 characters.
+
 
         ═══ SCENE INTENT RULES ═══
         For every scene, set these four fields:

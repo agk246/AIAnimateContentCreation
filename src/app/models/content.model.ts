@@ -6,6 +6,7 @@ export interface Scene {
   visual_description: string;
   stock_search_query: string;
   ai_image_prompt: string;
+  scene_display_text?: string;
 }
 
 export interface ContentResponse {
@@ -15,6 +16,9 @@ export interface ContentResponse {
   scene_breakdown: Scene[];
   instagram_caption: string;
   youtube_shorts_description: string;
+  title_options?: string[];
+  pinned_comment_prompt?: string;
+  youtube_chapters?: string[];
   hashtags: string[];
   background_music_mood: string;
   thumbnail_text: string;
