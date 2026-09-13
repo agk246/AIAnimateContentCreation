@@ -1,4 +1,4 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, ViewChild, ElementRef, AfterViewInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { VideoResponse } from '../../models/content.model';
 
@@ -8,12 +8,25 @@ import { VideoResponse } from '../../models/content.model';
   imports: [CommonModule],
   templateUrl: './video-player.component.html',
 })
-export class VideoPlayerComponent {
+export class VideoPlayerComponent implements AfterViewInit {
   @Input() videoResponse!: VideoResponse;
   @Input() imageModel = 'pexels';
   @Input() videoMode: 'short' | 'full_explainer' = 'short';
+  @ViewChild('videoElement') videoElement?: ElementRef<HTMLVideoElement>;
 
   readonly backendBase = 'http://localhost:5001';
+  videoAspectRatio = 9 / 16; // default portrait
+
+  ngAfterViewInit(): void {
+    if (this.videoElement?.nativeElement) {
+      const video = this.videoElement.nativeElement;
+      video.addEventListener('loadedmetadata', () => {
+        if (video.videoWidth && video.videoHeight) {
+          this.videoAspectRatio = video.videoWidth / video.videoHeight;
+        }
+      });
+    }
+  }
 
   imageSourceLabel(): string {
     if (this.imageModel === 'unsplash') return 'Unsplash + Pexels';
@@ -31,6 +44,14 @@ export class VideoPlayerComponent {
 
   imageUrl(relativeUrl: string): string {
     return `${this.backendBase}${relativeUrl}`;
+  }
+
+  getPortraitVideoStyle(): string {
+    // For short videos: adjust width based on actual video aspect ratio
+    // If video is wider than expected 9:16, constrain it better
+    const maxHeight = 'calc(85vh)';
+    const width = `min(100%, calc(${maxHeight} * ${this.videoAspectRatio}))`;
+    return `width: ${width}; aspect-ratio: ${this.videoAspectRatio};`;
   }
 
   onImageError(event: Event): void {

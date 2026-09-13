@@ -56,16 +56,17 @@
     </div>
   }
 
-  <!-- Portrait video (9:16) — responsive centred player, thumbnails below -->
+  <!-- Portrait video (9:16 or responsive) — responsive centred player, thumbnails below -->
   @if (!isLongVideo()) {
     <div class="space-y-6">
 
       <div>
         <p class="text-xs text-white/40 uppercase tracking-wider mb-3 font-medium">Generated Video</p>
-        <!-- min(100%, 85vh × 9/16): mobile → full width; desktop → height-constrained -->
+        <!-- Dynamically adjust aspect ratio based on actual video -->
         <div class="relative mx-auto"
-          style="width: min(100%, calc(85vh * 9 / 16)); aspect-ratio: 9 / 16;">
+          [style]="getPortraitVideoStyle()">
           <video
+            #videoElement
             class="w-full h-full rounded-2xl bg-black border border-white/10 object-contain"
             controls autoplay [src]="videoUrl()">
             Your browser does not support the video tag.
