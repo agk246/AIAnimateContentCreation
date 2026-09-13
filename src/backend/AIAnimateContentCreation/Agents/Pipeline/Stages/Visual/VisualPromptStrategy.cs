@@ -28,8 +28,16 @@ public sealed class VisualPromptStrategy : IVisualPromptStrategy
     // Semantic technology -> concrete visual noun tags for stock engines.
     private static readonly Dictionary<string, string> ConceptVisualMappings = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["rag"] = "datacenter server retrieval",
-        ["retrieval augmented generation"] = "datacenter server retrieval",
+        ["rag metadata filtering"] = "software dashboard metadata filter results",
+        ["metadata filtering"] = "software dashboard metadata filter results",
+        ["metadata filters"] = "software dashboard metadata filter results",
+        ["metadata filter"] = "software dashboard metadata filter results",
+        ["data filtering"] = "analytics dashboard filter results screen",
+        ["semantic search"] = "search results dashboard database",
+        ["information retrieval"] = "search results dashboard database",
+        ["query filtering"] = "search filter dashboard screen",
+        ["rag"] = "database search retrieval dashboard",
+        ["retrieval augmented generation"] = "database search retrieval dashboard",
         ["vector database"] = "server rack cloud database",
         ["pinecone"] = "cloud server cluster storage",
         ["milvus"] = "network server flashing lights",

@@ -117,6 +117,7 @@ public static class SceneVideoQueryBuilder
     {
         "technology","innovation","capability","capabilities","solution","system","platform","interaction","interactions",
         "future","advanced","intelligence","transformation","transformations",
+        "metadata","filtering","filter","filters","retrieval","relevant","information",
         // figurative words with no camera-visible referent in tech/news content
         "magic","magical","imagine","imagination","awesome","cool","instantly","appear","appears"
     };
@@ -220,7 +221,16 @@ public static class SceneVideoQueryBuilder
         ["story refinement"] = "before after text comparison",
         ["ai conversations"] = "chat bubbles laptop interface",
         ["ai conversation"] = "chat bubbles laptop interface",
-        ["rag"] = "datacenter server retrieval dashboard",
+        ["rag metadata filtering"] = "software dashboard metadata filter results",
+        ["metadata filtering"] = "software dashboard metadata filter results",
+        ["metadata filters"] = "software dashboard metadata filter results",
+        ["metadata filter"] = "software dashboard metadata filter results",
+        ["data filtering"] = "analytics dashboard filter results screen",
+        ["retrieval augmented generation"] = "database search retrieval dashboard",
+        ["rag"] = "database search retrieval dashboard",
+        ["semantic search"] = "search results dashboard database",
+        ["information retrieval"] = "search results dashboard database",
+        ["query filtering"] = "search filter dashboard screen",
         ["vector database"] = "server rack cloud database",
         ["embedding"] = "binary code screen developer",
         ["api"] = "code editor api response json",

@@ -26,7 +26,11 @@ public sealed class SceneAgentService(SceneAiService sceneAiService) : ISceneAge
             request.Topic,
             request.Content,
             request.SelectedKeyPoints,
-            request.Template);
+            request.Template,
+            request.SceneCount,
+            request.TargetDurationSecs,
+            request.VideoMode,
+            request.VideoRatio);
         return new SceneGenerateOutlineResponse(outline);
     }
 

@@ -22,10 +22,11 @@ public class PixabayImageProvider(IHttpClientFactory httpClientFactory, IConfigu
         var encoded = Uri.EscapeDataString(string.Join(" ", request.Prompt.Split(' ').Take(4)));
         var catParam = string.IsNullOrEmpty(category) ? "" : $"&category={category}";
 
+        var orientation = request.AspectRatio == "16:9" ? "horizontal" : "vertical";
         var client = CreateClient();
         var json = await client.GetStringAsync(
             $"https://pixabay.com/api/?key={apiKey}&q={encoded}&image_type={imageType}" +
-            $"{catParam}&per_page=10&orientation=vertical&safesearch=true&min_width=800");
+            $"{catParam}&per_page=20&orientation={orientation}&safesearch=true&min_width=1280");
 
         var hits = JsonNode.Parse(json)?["hits"]?.AsArray()
             ?? throw new InvalidOperationException("No Pixabay results.");
@@ -33,7 +34,13 @@ public class PixabayImageProvider(IHttpClientFactory httpClientFactory, IConfigu
         if (hits.Count == 0)
             throw new InvalidOperationException($"No Pixabay results for: {query}");
 
-        var pick = hits[Random.Shared.Next(Math.Min(5, hits.Count))];
+        var ranked = hits
+            .OrderByDescending(h => h?["imageWidth"]?.GetValue<int>() ?? 0)
+            .ThenByDescending(h => h?["imageHeight"]?.GetValue<int>() ?? 0)
+            .Take(Math.Min(8, hits.Count))
+            .ToArray();
+
+        var pick = ranked[Random.Shared.Next(ranked.Length)];
         var url  = pick?["largeImageURL"]?.GetValue<string>()
                 ?? pick?["webformatURL"]?.GetValue<string>()
                 ?? throw new InvalidOperationException("No URL in Pixabay response.");

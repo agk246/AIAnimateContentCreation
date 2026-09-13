@@ -17,13 +17,7 @@ public class OpenAiImageProvider(IHttpClientFactory httpClientFactory, IConfigur
             ?? throw new InvalidOperationException("OpenAI API key not configured.");
 
         var model = request.Model;
-        var size  = model switch
-        {
-            "gpt-image-1"      => "1024x1536",
-            "gpt-image-1-mini" => "1024x1024",
-            "dall-e-3"         => "1024x1792",
-            _                  => "1024x1024"
-        };
+        var size = ResolveSize(model, request.AspectRatio);
 
         var client = httpClientFactory.CreateClient();
         client.Timeout = TimeSpan.FromMinutes(5);
@@ -55,6 +49,20 @@ public class OpenAiImageProvider(IHttpClientFactory httpClientFactory, IConfigur
             ?? throw new InvalidOperationException($"No URL from {model}.");
 
         return await client.GetByteArrayAsync(imageUrl);
+    }
+
+    private static string ResolveSize(string model, string aspectRatio)
+    {
+        if (model == "gpt-image-1-mini")
+            return "1024x1024";
+
+        return aspectRatio switch
+        {
+            "16:9" => model == "dall-e-3" ? "1792x1024" : "1536x1024",
+            "1:1" => "1024x1024",
+            "3:4" => "1024x1536",
+            _ => model == "dall-e-3" ? "1024x1792" : "1024x1536"
+        };
     }
 }
 

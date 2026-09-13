@@ -113,6 +113,10 @@ public sealed class VisualStoryboardAgentService(IVisualEntityAgent visualEntity
             || tone.Equals("feynman", StringComparison.OrdinalIgnoreCase)
             || tone.Equals("youtube", StringComparison.OrdinalIgnoreCase)
             || ContainsAny(text, "tutorial", "learn", "explain", "step", "how to");
+        var isTechnicalExplainer = ContainsAny(text,
+            "rag", "retrieval augmented generation", "metadata filtering", "metadata filter",
+            "data filtering", "vector database", "embedding", "semantic search",
+            "retrieval", "query", "search results", "chatbot", "llm", "api", "json");
 
         // Force workflow visuals for AI/prompt-interaction educational scenes.
         if (ContainsAny(text,
@@ -133,6 +137,8 @@ public sealed class VisualStoryboardAgentService(IVisualEntityAgent visualEntity
 
         if (ContainsAny(text, "diagram", "architecture", "flow", "pipeline", "workflow"))
             return "workflow_diagram";
+        if (ContainsAny(text, "metadata filtering", "metadata filter", "data filtering", "retrieval", "query", "search results"))
+            return "workflow_diagram";
         if (ContainsAny(text, "website", "landing page", "browser", "screenshot"))
             return "website_screenshot";
         if (ContainsAny(text, "dashboard", "ui", "interface", "product", "app", "tool"))
@@ -141,7 +147,8 @@ public sealed class VisualStoryboardAgentService(IVisualEntityAgent visualEntity
             return "text_callout";
         if (ContainsAny(text, "brand", "logo", "campaign", "mockup"))
             return "brand_mockup";
-        if (isTutorial && ContainsAny(text, "json", "api", "rag", "agent", "database", "embedding", "architecture", "prompt"))
+        if ((isTutorial || isTechnicalExplainer)
+            && ContainsAny(text, "json", "api", "rag", "agent", "database", "embedding", "architecture", "prompt", "metadata", "filtering", "retrieval"))
             return "explainer_diagram";
         if (ContainsAny(text, "office", "meeting", "classroom", "street", "factory", "newsroom", "interview"))
             return "stock_video";

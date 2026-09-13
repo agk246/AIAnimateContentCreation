@@ -31,15 +31,20 @@ public class ImageAgentService(
     /// Generates an image asset and saves it to <paramref name="outputPath"/>.
     /// </summary>
     public async Task<string> GenerateAndSaveAsync(
-        string prompt, string outputPath, string model, int sceneIndex = -1)
+        string prompt,
+        string outputPath,
+        string model,
+        int sceneIndex = -1,
+        string aspectRatio = "9:16")
     {
         var request = new ImageGenerationRequest(
             Prompt:     promptBuilder.Build(prompt, model),
             OutputPath: outputPath,
             Model:      model,
-            SceneIndex: sceneIndex);
+            SceneIndex: sceneIndex,
+            AspectRatio: aspectRatio);
 
-        var cacheKey  = $"{model}-{string.Join("-", prompt.Split(' ').Take(6))}";
+        var cacheKey  = $"{model}-{aspectRatio}-{string.Join("-", prompt.Split(' ').Take(6))}";
         var cachePath = cache.GetCachePath(cacheKey, model, ".jpg", sceneIndex);
         if (cache.TryGetCached(cachePath, out var cached))
         {

@@ -5,5 +5,10 @@ namespace AIAnimateContentCreation.Agents.Image.Contracts;
 /// </summary>
 public interface IImageAgent
 {
-    Task<string> GenerateAndSaveAsync(string prompt, string outputPath, string model, int sceneIndex = -1);
+    Task<string> GenerateAndSaveAsync(
+        string prompt,
+        string outputPath,
+        string model,
+        int sceneIndex = -1,
+        string aspectRatio = "9:16");
 }

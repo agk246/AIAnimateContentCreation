@@ -29,6 +29,9 @@ public sealed class NarrationPromptBuilder(NarrationPromptTemplateLoader templat
         var intent = ctx.Intent!;
         var plan = ctx.Plan!;
         var template = templateLoader.Load("USER_PROMPT_TEMPLATE.md");
+        var targetSceneCount = plan.Scenes.Count;
+        var totalTargetWords = plan.Scenes.Sum(s => s.TargetWordCount);
+        var maxTotalWords = (int)Math.Ceiling(totalTargetWords * 1.12);
 
         var continuityBlock = BuildContinuityBlock(ctx.Continuity);
         var researchLimit = intent.TargetDurationSecs >= 300 ? 4000 : 3000;
@@ -65,6 +68,9 @@ public sealed class NarrationPromptBuilder(NarrationPromptTemplateLoader templat
             .Replace("{{TONE}}", intent.NormalizedTone, StringComparison.Ordinal)
             .Replace("{{VIDEO_MODE}}", videoMode, StringComparison.Ordinal)
             .Replace("{{TARGET_DURATION_SECS}}", intent.TargetDurationSecs.ToString(), StringComparison.Ordinal)
+            .Replace("{{TARGET_SCENE_COUNT}}", targetSceneCount.ToString(), StringComparison.Ordinal)
+            .Replace("{{TOTAL_TARGET_WORDS}}", totalTargetWords.ToString(), StringComparison.Ordinal)
+            .Replace("{{MAX_TOTAL_WORDS}}", maxTotalWords.ToString(), StringComparison.Ordinal)
             .Replace("{{SCENE_PLAN_JSON}}", JsonSerializer.Serialize(scenePlan), StringComparison.Ordinal);
     }
 

@@ -28,7 +28,7 @@ public sealed class NarrationPromptTemplateLoader(IWebHostEnvironment env)
     {
         Validate("EDUCATION_SYSTEM_PROMPT.md", "{{VIDEO_MODE}}", "{{LANGUAGE_INSTRUCTION}}");
         Validate("NEWS_SYSTEM_PROMPT.md", "{{VIDEO_MODE}}", "{{LANGUAGE_INSTRUCTION}}");
-        Validate("USER_PROMPT_TEMPLATE.md", "{{CONTINUITY_BLOCK}}", "{{RESEARCH_SNIPPET}}", "{{TOPIC}}", "{{TONE}}", "{{VIDEO_MODE}}", "{{TARGET_DURATION_SECS}}", "{{SCENE_PLAN_JSON}}");
+        Validate("USER_PROMPT_TEMPLATE.md", "{{CONTINUITY_BLOCK}}", "{{RESEARCH_SNIPPET}}", "{{TOPIC}}", "{{TONE}}", "{{VIDEO_MODE}}", "{{TARGET_DURATION_SECS}}", "{{TARGET_SCENE_COUNT}}", "{{TOTAL_TARGET_WORDS}}", "{{MAX_TOTAL_WORDS}}", "{{SCENE_PLAN_JSON}}");
         Validate("EXPANSION_SYSTEM_PROMPT.md");
         Validate("EXPANSION_USER_PROMPT.md", "{{TOPIC}}", "{{TARGET_DURATION_SECS}}", "{{CURRENT_SCENES_JSON}}");
     }

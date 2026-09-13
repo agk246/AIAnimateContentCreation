@@ -29,12 +29,24 @@ public class SceneAiService(
         string topic,
         string content,
         List<string> selectedKeyPoints,
-        string template = "")
+        string template = "",
+        int sceneCount = 0,
+        int targetDurationSecs = 0,
+        string videoMode = "short",
+        string videoRatio = "")
     {
+        var effectiveDuration = targetDurationSecs > 0
+            ? targetDurationSecs
+            : string.Equals(videoMode, "full_explainer", StringComparison.OrdinalIgnoreCase) ? 480 : 60;
+        var effectiveSceneCount = sceneCount > 0
+            ? sceneCount
+            : EstimateSceneCount(effectiveDuration, videoMode);
         var (systemPrompt, userPrompt, maxTokens) =
-            promptBuilder.BuildGenerateOutlinePrompt(topic, content, selectedKeyPoints, template);
+            promptBuilder.BuildGenerateOutlinePrompt(
+                topic, content, selectedKeyPoints, template,
+                sceneCount, targetDurationSecs, videoMode, videoRatio);
         var raw = await CompleteAsync(systemPrompt, userPrompt, maxTokens);
-        return responseParser.ParseOutline(raw);
+        return NormalizeOutline(responseParser.ParseOutline(raw), effectiveSceneCount, selectedKeyPoints);
     }
 
     /// <summary>
@@ -62,5 +74,80 @@ public class SceneAiService(
         };
 
         return await sceneModelClient.CompleteChatAsync(model, maxTokens, messages);
+    }
+
+    private static int EstimateSceneCount(int durationSecs, string videoMode)
+    {
+        if (string.Equals(videoMode, "full_explainer", StringComparison.OrdinalIgnoreCase))
+            return Math.Clamp(durationSecs / 24, 14, 28);
+
+        if (durationSecs <= 60) return 6;
+        if (durationSecs <= 90) return 8;
+        if (durationSecs <= 180) return 12;
+        if (durationSecs <= 240) return 16;
+        return 20;
+    }
+
+    private static List<SceneOutlineItem> NormalizeOutline(
+        List<SceneOutlineItem> outline,
+        int sceneCount,
+        IReadOnlyList<string> selectedKeyPoints)
+    {
+        if (sceneCount <= 0)
+            return Renumber(outline);
+
+        var scenes = outline.Count == 0
+            ? BuildFallbackOutline(sceneCount, selectedKeyPoints)
+            : Renumber(outline);
+
+        while (scenes.Count > sceneCount && scenes.Count > 2)
+        {
+            var removeAt = Math.Clamp(scenes.Count / 2, 1, scenes.Count - 2);
+            scenes.RemoveAt(removeAt);
+        }
+
+        while (scenes.Count < sceneCount)
+        {
+            var insertAt = Math.Max(1, scenes.Count - 1);
+            var keyPoint = selectedKeyPoints.Count > 0
+                ? selectedKeyPoints[Math.Min(scenes.Count - 1, selectedKeyPoints.Count - 1)]
+                : "Advance the story with one clear idea";
+            scenes.Insert(insertAt, new SceneOutlineItem(insertAt + 1, "Concept", keyPoint));
+        }
+
+        return EnsureBookends(Renumber(scenes));
+    }
+
+    private static List<SceneOutlineItem> BuildFallbackOutline(int sceneCount, IReadOnlyList<string> selectedKeyPoints)
+    {
+        var scenes = new List<SceneOutlineItem>
+        {
+            new(1, "Hook", "Open with the main viewer problem and stakes.")
+        };
+
+        for (var i = 2; i < sceneCount; i++)
+        {
+            var keyPoint = selectedKeyPoints.Count > 0
+                ? selectedKeyPoints[Math.Min(i - 2, selectedKeyPoints.Count - 1)]
+                : "Explain one important part of the topic.";
+            scenes.Add(new SceneOutlineItem(i, "Concept", keyPoint));
+        }
+
+        if (sceneCount > 1)
+            scenes.Add(new SceneOutlineItem(sceneCount, "CTA", "Close with the practical takeaway and next step."));
+
+        return scenes;
+    }
+
+    private static List<SceneOutlineItem> Renumber(IEnumerable<SceneOutlineItem> scenes) =>
+        scenes.Select((s, i) => s with { SceneNumber = i + 1 }).ToList();
+
+    private static List<SceneOutlineItem> EnsureBookends(List<SceneOutlineItem> scenes)
+    {
+        if (scenes.Count == 0) return scenes;
+        scenes[0] = scenes[0] with { Role = "Hook" };
+        if (scenes.Count > 1)
+            scenes[^1] = scenes[^1] with { Role = "CTA" };
+        return scenes;
     }
 }

@@ -46,7 +46,11 @@ public sealed record VideoCreateSilentAudioResponse(string OutputPath);
 /// <summary>
 /// Request for creating placeholder image for a scene index.
 /// </summary>
-public sealed record VideoCreatePlaceholderImageRequest(string OutputPath, int SceneIndex);
+public sealed record VideoCreatePlaceholderImageRequest(
+    string OutputPath,
+    int SceneIndex,
+    int Width = 1080,
+    int Height = 1920);
 
 /// <summary>
 /// Response containing placeholder image path.

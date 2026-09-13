@@ -2,6 +2,7 @@
 
 1. Controller receives request.
 2. Controller calls $a agent contract.
-3. Agent implementation executes domain workflow.
-4. Agent returns normalized result.
-5. Controller maps result to API response.
+3. Outline requests carry selected key points plus scene count, target duration, video mode, and ratio.
+4. Agent implementation builds a constrained prompt and normalizes the model result to the requested screen count.
+5. Agent returns normalized result.
+6. Controller maps result to API response.

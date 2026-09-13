@@ -17,7 +17,11 @@ public interface IScenePromptBuilder
         string topic,
         string content,
         IReadOnlyList<string> selectedKeyPoints,
-        string template);
+        string template,
+        int sceneCount,
+        int targetDurationSecs,
+        string videoMode,
+        string videoRatio);
 
     /// <summary>
     /// Builds prompts for single-scene narration refinement.

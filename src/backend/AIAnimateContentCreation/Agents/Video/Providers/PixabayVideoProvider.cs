@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using AIAnimateContentCreation.Agents.Video;
 using AIAnimateContentCreation.Agents.Video.Contracts;
 
 namespace AIAnimateContentCreation.Agents.Video.Providers;
@@ -16,7 +17,8 @@ public class PixabayVideoProvider(IHttpClientFactory httpClientFactory, IConfigu
         client.Timeout = TimeSpan.FromMinutes(2);
 
         var encoded = Uri.EscapeDataString(request.Prompt);
-        var url = $"https://pixabay.com/api/videos/?key={Uri.EscapeDataString(apiKey)}&q={encoded}&per_page=20&orientation=vertical&safesearch=true";
+        var orientation = ResolveOrientation(request.VideoMode);
+        var url = $"https://pixabay.com/api/videos/?key={Uri.EscapeDataString(apiKey)}&q={encoded}&per_page=20&orientation={orientation}&safesearch=true";
         var json = await client.GetStringAsync(url);
 
         var hits = JsonNode.Parse(json)?["hits"]?.AsArray()
@@ -30,10 +32,13 @@ public class PixabayVideoProvider(IHttpClientFactory httpClientFactory, IConfigu
                 Node = h,
                 Id = h?["id"]?.GetValue<int>() ?? 0,
                 Duration = h?["duration"]?.GetValue<int>() ?? 0,
-                Height = h?["videos"]?["medium"]?["height"]?.GetValue<int>() ?? 0,
+                Width = h?["videos"]?["large"]?["width"]?.GetValue<int>()
+                    ?? h?["videos"]?["medium"]?["width"]?.GetValue<int>() ?? 0,
+                Height = h?["videos"]?["large"]?["height"]?.GetValue<int>()
+                    ?? h?["videos"]?["medium"]?["height"]?.GetValue<int>() ?? 0,
             })
             .Where(x => x.Duration >= 4)
-            .OrderByDescending(x => x.Height)
+            .OrderByDescending(x => (FitsMode(x.Width, x.Height, request.VideoMode) ? 1_000_000_000 : 0) + (x.Width * x.Height))
             .ThenByDescending(x => x.Duration)
             .ThenBy(x => x.Id)
             .Take(12)
@@ -54,4 +59,17 @@ public class PixabayVideoProvider(IHttpClientFactory httpClientFactory, IConfigu
 
         return await client.GetByteArrayAsync(mp4Url);
     }
+
+    private static string ResolveOrientation(string mode) => VideoFormatProfile.Normalize(mode) switch
+    {
+        VideoFormatProfile.Long16x9 => "horizontal",
+        _ => "vertical"
+    };
+
+    private static bool FitsMode(int width, int height, string mode) => VideoFormatProfile.Normalize(mode) switch
+    {
+        VideoFormatProfile.Long16x9 => width >= height,
+        VideoFormatProfile.Feed1x1 => Math.Abs(width - height) <= Math.Max(width, height) * 0.25,
+        _ => height >= width
+    };
 }

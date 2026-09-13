@@ -68,6 +68,10 @@ export interface GenerateOutlineRequest {
   content:           string;
   selectedKeyPoints: string[];
   template?:         string;
+  sceneCount?:       number;
+  targetDurationSecs?: number;
+  videoMode?:        'short' | 'full_explainer';
+  videoRatio?:       '9:16' | '16:9' | '1:1' | '3:4';
 }
 
 export interface GenerateOutlineResponse {
@@ -81,6 +85,9 @@ export interface GenerateFromOutlineRequest {
   contentTone?: string;
   language?:   string;
   imageModel?: string;
+  targetDurationSecs?: number;
+  videoMode?:  'short' | 'full_explainer';
+  videoRatio?: '9:16' | '16:9' | '1:1' | '3:4';
 }
 
 export interface RefineSceneRequest {

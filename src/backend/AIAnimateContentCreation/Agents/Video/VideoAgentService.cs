@@ -31,7 +31,11 @@ public sealed class VideoAgentService(VideoCreationService videoCreationService)
 
     public async Task<VideoCreatePlaceholderImageResponse> CreatePlaceholderImageAsync(VideoCreatePlaceholderImageRequest request)
     {
-        var outputPath = await videoCreationService.CreatePlaceholderImageAsync(request.OutputPath, request.SceneIndex);
+        var outputPath = await videoCreationService.CreatePlaceholderImageAsync(
+            request.OutputPath,
+            request.SceneIndex,
+            request.Width,
+            request.Height);
         return new VideoCreatePlaceholderImageResponse(outputPath);
     }
 

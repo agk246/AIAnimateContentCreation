@@ -14,7 +14,11 @@ public record GenerateOutlineRequest(
     string Topic,
     string Content,
     List<string> SelectedKeyPoints,
-    string Template = "");          // "tutorial" | "news" | "explainer" | "story" | ""
+    string Template = "",          // "tutorial" | "news" | "explainer" | "story" | ""
+    int SceneCount = 0,
+    int TargetDurationSecs = 0,
+    string VideoMode = "short",
+    string VideoRatio = "");
 
 public record GenerateOutlineResponse(List<SceneOutlineItem> Outline);
 
@@ -24,7 +28,10 @@ public record GenerateFromOutlineRequest(
     List<SceneOutlineItem> Outline,
     string ContentTone  = "educational",
     string Language     = "english",
-    string ImageModel   = "cinematic");
+    string ImageModel   = "cinematic",
+    int TargetDurationSecs = 0,
+    string VideoMode = "short",
+    string VideoRatio = "");
 
 public record RefineSceneRequest(
     string Topic,

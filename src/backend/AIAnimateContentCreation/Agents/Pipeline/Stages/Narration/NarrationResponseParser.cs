@@ -16,7 +16,7 @@ public sealed class NarrationResponseParser : INarrationResponseParser
             var arr = root?["scenes"]?.AsArray()
                       ?? throw new InvalidOperationException("Missing 'scenes' array in narration response.");
 
-            return arr.Select(node =>
+            var parsed = arr.Select(node =>
             {
                 var num = node?["scene_number"]?.GetValue<int>() ?? 0;
                 var role = node?["role"]?.GetValue<string>() ?? string.Empty;
@@ -38,18 +38,91 @@ public sealed class NarrationResponseParser : INarrationResponseParser
                     SceneDisplayText: displayText
                 );
             }).OrderBy(s => s.SceneNumber).ToList();
+
+            return NormalizeToPlan(parsed, plan);
         }
         catch
         {
-            return plan.Scenes.Select(s => new NarratedScene(
+            return plan.Scenes.Select(s => BuildFallbackScene(s)).ToList();
+        }
+    }
+
+    private static List<NarratedScene> NormalizeToPlan(List<NarratedScene> parsed, ScenePlan plan)
+    {
+        var byNumber = parsed
+            .Where(s => s.SceneNumber > 0)
+            .GroupBy(s => s.SceneNumber)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        return plan.Scenes.Select(planned =>
+        {
+            if (!byNumber.TryGetValue(planned.SceneNumber, out var scene))
+                return BuildFallbackScene(planned);
+
+            var narration = TrimToWordLimit(scene.Narration, Math.Max(12, (int)Math.Ceiling(planned.TargetWordCount * 1.15)));
+            var displayText = string.IsNullOrWhiteSpace(scene.SceneDisplayText)
+                ? BuildDisplayText(planned.CoreIdea, narration)
+                : TrimDisplayText(scene.SceneDisplayText, 7);
+            return scene with
+            {
+                SceneNumber = planned.SceneNumber,
+                Role = planned.Role,
+                CoreIdea = planned.CoreIdea,
+                PacingHint = planned.PacingHint,
+                Narration = string.IsNullOrWhiteSpace(narration) ? BuildFallbackScene(planned).Narration : narration,
+                SceneDisplayText = displayText
+            };
+        }).ToList();
+    }
+
+    private static NarratedScene BuildFallbackScene(PlannedScene s) =>
+        new(
                 SceneNumber: s.SceneNumber,
                 Role: s.Role,
                 CoreIdea: s.CoreIdea,
                 Narration: $"Narration for {s.Role} scene about {s.CoreIdea}",
                 VisualDescription: string.Empty,
                 PacingHint: s.PacingHint,
-                ImagePrompt: string.Empty)).ToList();
-        }
+                ImagePrompt: string.Empty);
+
+    private static string TrimToWordLimit(string text, int maxWords)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length <= maxWords) return text;
+
+        var trimmed = string.Join(' ', words.Take(maxWords)).Trim();
+        return trimmed.TrimEnd(',', ';', ':') + ".";
+    }
+
+    private static string BuildDisplayText(string coreIdea, string narration)
+    {
+        var source = !string.IsNullOrWhiteSpace(coreIdea) ? coreIdea : narration;
+        if (string.IsNullOrWhiteSpace(source)) return string.Empty;
+
+        source = source
+            .Replace("The viewer learns:", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Trim(' ', '.', ',', ':', ';');
+
+        var words = source.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => w.Trim('.', ',', ':', ';', '!', '?', '"'))
+            .Where(w => w.Length > 0)
+            .Take(7);
+
+        return string.Join(' ', words);
+    }
+
+    private static string TrimDisplayText(string text, int maxWords)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => w.Trim('.', ',', ':', ';', '!', '?', '"'))
+            .Where(w => w.Length > 0)
+            .Take(maxWords);
+
+        return string.Join(' ', words);
     }
 
     public bool NeedsLongFormExpansion(PipelineContext ctx, List<NarratedScene> scenes)

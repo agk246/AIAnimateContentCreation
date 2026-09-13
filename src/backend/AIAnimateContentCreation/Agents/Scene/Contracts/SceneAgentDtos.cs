@@ -19,7 +19,11 @@ public sealed record SceneGenerateOutlineRequest(
     string Topic,
     string Content,
     List<string> SelectedKeyPoints,
-    string Template = "");
+    string Template = "",
+    int SceneCount = 0,
+    int TargetDurationSecs = 0,
+    string VideoMode = "short",
+    string VideoRatio = "");
 
 /// <summary>
 /// Response contract for generated scene outline items.

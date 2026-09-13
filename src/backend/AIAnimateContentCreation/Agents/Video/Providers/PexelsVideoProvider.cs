@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using AIAnimateContentCreation.Agents.Video;
 using AIAnimateContentCreation.Agents.Video.Contracts;
 
 namespace AIAnimateContentCreation.Agents.Video.Providers;
@@ -23,8 +24,9 @@ public class PexelsVideoProvider(IHttpClientFactory httpClientFactory, IConfigur
         await Slim.WaitAsync();
         try
         {
+            var orientation = ResolveOrientation(request.VideoMode);
             var json = await client.GetStringAsync(
-                $"https://api.pexels.com/v1/videos/search?query={encoded}&per_page=12&orientation=portrait");
+                $"https://api.pexels.com/v1/videos/search?query={encoded}&per_page=20&orientation={orientation}&size=large");
 
             var videos = JsonNode.Parse(json)?["videos"]?.AsArray()
                 ?? throw new InvalidOperationException("No Pexels videos.");
@@ -57,8 +59,8 @@ public class PexelsVideoProvider(IHttpClientFactory httpClientFactory, IConfigur
                 {
                     var h = f?["height"]?.GetValue<int>() ?? 0;
                     var w = f?["width"]?.GetValue<int>() ?? 0;
-                    var portrait = h > w ? 1_000_000 : 0;
-                    return portrait + h;
+                    var ratioFit = FitsMode(w, h, request.VideoMode) ? 1_000_000 : 0;
+                    return ratioFit + (w * h);
                 })
                 .FirstOrDefault();
 
@@ -71,4 +73,18 @@ public class PexelsVideoProvider(IHttpClientFactory httpClientFactory, IConfigur
             Slim.Release();
         }
     }
+
+    private static string ResolveOrientation(string mode) => VideoFormatProfile.Normalize(mode) switch
+    {
+        VideoFormatProfile.Long16x9 => "landscape",
+        VideoFormatProfile.Feed1x1 => "square",
+        _ => "portrait"
+    };
+
+    private static bool FitsMode(int width, int height, string mode) => VideoFormatProfile.Normalize(mode) switch
+    {
+        VideoFormatProfile.Long16x9 => width >= height,
+        VideoFormatProfile.Feed1x1 => Math.Abs(width - height) <= Math.Max(width, height) * 0.25,
+        _ => height >= width
+    };
 }

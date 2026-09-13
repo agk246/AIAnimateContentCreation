@@ -6,6 +6,7 @@ This agent owns the Scene domain logic and exposes a stable contract for control
 ## Entry points
 - Contract(s): Contracts/
 - Implementation: *AgentService.cs
+- Outline generation accepts scene count, target duration, video mode, and ratio so approved screen outlines match the user's render settings.
 
 ## Boundaries
 - Controllers call the agent interface.

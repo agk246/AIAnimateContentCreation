@@ -28,7 +28,7 @@ public sealed class ScenePromptTemplateLoader(IWebHostEnvironment env)
         Validate("EXTRACT_KEY_POINTS_SYSTEM.md");
         Validate("EXTRACT_KEY_POINTS_USER.md", "{{TOPIC}}", "{{CONTENT}}");
         Validate("GENERATE_OUTLINE_SYSTEM.md");
-        Validate("GENERATE_OUTLINE_USER.md", "{{TOPIC}}", "{{TEMPLATE_HINT}}", "{{KEY_POINTS_BLOCK}}", "{{CONTENT}}");
+        Validate("GENERATE_OUTLINE_USER.md", "{{TOPIC}}", "{{TEMPLATE_HINT}}", "{{SCENE_COUNT}}", "{{TARGET_DURATION_SECS}}", "{{WORDS_PER_SCENE}}", "{{VIDEO_MODE}}", "{{VIDEO_RATIO}}", "{{KEY_POINTS_BLOCK}}", "{{CONTENT}}");
         Validate("REFINE_SCENE_SYSTEM.md");
         Validate("REFINE_SCENE_USER.md", "{{TOPIC}}", "{{ROLE}}", "{{CURRENT_NARRATION}}", "{{USER_MESSAGE}}");
     }

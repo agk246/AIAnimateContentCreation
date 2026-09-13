@@ -94,13 +94,19 @@ public class ContentController(
     {
         if (string.IsNullOrWhiteSpace(request.Topic) || string.IsNullOrWhiteSpace(request.Content))
             return BadRequest(new { error = "Topic and content are required." });
+        var videoModeValidation = ValidateVideoMode(request.VideoMode, request.VideoRatio, out var normalizedVideoMode);
+        if (videoModeValidation is not null) return videoModeValidation;
 
         var result = await sceneAgent.GenerateOutlineAsync(
             new SceneGenerateOutlineRequest(
                 request.Topic,
                 request.Content,
                 request.SelectedKeyPoints,
-                request.Template));
+                request.Template,
+                request.SceneCount,
+                request.TargetDurationSecs,
+                normalizedVideoMode,
+                request.VideoRatio));
 
         return Ok(new GenerateOutlineResponse(result.Outline));
     }
@@ -114,11 +120,18 @@ public class ContentController(
     {
         if (string.IsNullOrWhiteSpace(request.Topic) || request.Outline.Count == 0)
             return BadRequest(new { error = "Topic and outline are required." });
+        var videoModeValidation = ValidateVideoMode(request.VideoMode, request.VideoRatio, out var normalizedVideoMode);
+        if (videoModeValidation is not null) return videoModeValidation;
 
         var scenePlan = new System.Text.StringBuilder();
         scenePlan.AppendLine("REQUIRED SCENE PLAN — follow EXACTLY, one scene per entry:");
         foreach (var s in request.Outline)
             scenePlan.AppendLine($"  Scene {s.SceneNumber} → {s.Role}: {s.Description}");
+
+        scenePlan.AppendLine($"TARGET SCENES: exactly {request.Outline.Count}");
+        if (request.TargetDurationSecs > 0)
+            scenePlan.AppendLine($"TARGET DURATION: {request.TargetDurationSecs} seconds total; keep narration concise enough to fit.");
+        scenePlan.AppendLine($"VIDEO MODE: {normalizedVideoMode}");
 
         var context =
             $"═══ APPROVED CONTENT ═══\n{request.Content}\n═══ END ═══\n\n" +
@@ -131,7 +144,8 @@ public class ContentController(
             language:          request.Language,
             researchContext:   context,
             verifiedPayload:   null,
-            imageModel:        request.ImageModel);
+            imageModel:        request.ImageModel,
+            targetDurationSecs: request.TargetDurationSecs);
 
         return Ok(new ContentOnlyGenerateResponse
         {

@@ -750,6 +750,10 @@ export class HomeComponent implements OnInit, OnDestroy {
       content,
       selectedKeyPoints: selected,
       template:          this.selectedTemplate(),
+      sceneCount:        this.selectedSceneCount(),
+      targetDurationSecs: this.selectedDurationSecs(),
+      videoMode:         this.selectedVideoMode(),
+      videoRatio:        this.selectedVideoRatio(),
     }).subscribe({
       next: (data) => {
         this.sceneOutline.set(data.outline ?? []);
@@ -815,6 +819,9 @@ export class HomeComponent implements OnInit, OnDestroy {
       contentTone: this.selectedTone(),
       language:    this.selectedLanguage(),
       imageModel:  'cinematic',
+      targetDurationSecs: this.selectedDurationSecs(),
+      videoMode:   this.selectedVideoMode(),
+      videoRatio:  this.selectedVideoRatio(),
     }).subscribe({
       next: (data) => {
         // Phase 2: create a session with placeholder images — no second LLM call

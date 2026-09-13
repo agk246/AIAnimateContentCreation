@@ -20,18 +20,19 @@ public class PollinationsImageProvider(IHttpClientFactory httpClientFactory) : I
 
     public async Task<byte[]> FetchAsync(ImageGenerationRequest request)
     {
+        var (width, height) = ResolveSize(request.AspectRatio);
         return request.Model.ToLowerInvariant() switch
         {
-            "studio-3d" or "pixar-3d" => await FetchQualityAsync(request.Prompt, ["flux-3d", "flux-realism", "flux"]),
-            "cinematic"               => await FetchQualityAsync(request.Prompt, ["flux-realism", "flux"]),
-            "cinematic-fast"          => await FetchTurboAsync(request.Prompt),
-            _                         => await FetchQualityAsync(request.Prompt, [ParseModel(request.Model)])
+            "studio-3d" or "pixar-3d" => await FetchQualityAsync(request.Prompt, ["flux-3d", "flux-realism", "flux"], width, height),
+            "cinematic"               => await FetchQualityAsync(request.Prompt, ["flux-realism", "flux"], width, height),
+            "cinematic-fast"          => await FetchTurboAsync(request.Prompt, width, height),
+            _                         => await FetchQualityAsync(request.Prompt, [ParseModel(request.Model)], width, height)
         };
     }
 
     // ── Quality pool path ─────────────────────────────────────────────────────
 
-    private async Task<byte[]> FetchQualityAsync(string prompt, string[] models)
+    private async Task<byte[]> FetchQualityAsync(string prompt, string[] models, int width, int height)
     {
         await EnterQualityAsync();
         try
@@ -41,7 +42,7 @@ public class PollinationsImageProvider(IHttpClientFactory httpClientFactory) : I
 
             foreach (var model in models)
             {
-                var url = BuildUrl(encoded, model, 1080, 1920);
+                var url = BuildUrl(encoded, model, width, height);
                 try
                 {
                     var bytes = await client.GetByteArrayAsync(url);
@@ -57,7 +58,7 @@ public class PollinationsImageProvider(IHttpClientFactory httpClientFactory) : I
 
     // ── Turbo pool path ───────────────────────────────────────────────────────
 
-    private async Task<byte[]> FetchTurboAsync(string prompt)
+    private async Task<byte[]> FetchTurboAsync(string prompt, int width, int height)
     {
         await EnterTurboAsync();
         try
@@ -67,7 +68,7 @@ public class PollinationsImageProvider(IHttpClientFactory httpClientFactory) : I
 
             foreach (var model in new[] { "flux", "turbo" })
             {
-                var url = BuildUrl(encoded, model, 1080, 1920);
+                var url = BuildUrl(encoded, model, width, height);
                 try
                 {
                     var bytes = await client.GetByteArrayAsync(url);
@@ -86,6 +87,14 @@ public class PollinationsImageProvider(IHttpClientFactory httpClientFactory) : I
     private static string BuildUrl(string encodedPrompt, string model, int w, int h) =>
         $"https://image.pollinations.ai/prompt/{encodedPrompt}" +
         $"?width={w}&height={h}&model={model}&nologo=true&seed={Random.Shared.Next()}";
+
+    private static (int Width, int Height) ResolveSize(string aspectRatio) => aspectRatio switch
+    {
+        "16:9" => (1920, 1080),
+        "1:1" => (1080, 1080),
+        "3:4" => (1080, 1440),
+        _ => (1080, 1920)
+    };
 
     private static string ParseModel(string fullModel) =>
         fullModel.Contains(':') ? fullModel.Split(':')[1] : "flux";

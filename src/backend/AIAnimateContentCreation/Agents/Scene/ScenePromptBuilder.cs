@@ -22,8 +22,19 @@ public sealed class ScenePromptBuilder(ScenePromptTemplateLoader templateLoader)
         string topic,
         string content,
         IReadOnlyList<string> selectedKeyPoints,
-        string template)
+        string template,
+        int sceneCount,
+        int targetDurationSecs,
+        string videoMode,
+        string videoRatio)
     {
+        var effectiveDuration = targetDurationSecs > 0
+            ? targetDurationSecs
+            : string.Equals(videoMode, "full_explainer", StringComparison.OrdinalIgnoreCase) ? 480 : 60;
+        var effectiveSceneCount = sceneCount > 0
+            ? sceneCount
+            : EstimateSceneCount(effectiveDuration, videoMode, selectedKeyPoints.Count);
+        var wordsPerScene = Math.Max(12, (int)Math.Round(effectiveDuration / Math.Max(1.0, effectiveSceneCount) / 60.0 * 130));
         var templateHint = template.ToLowerInvariant() switch
         {
             "tutorial" => "Hook -> Problem -> Concept x N (one per key point) -> Examples -> CTA",
@@ -42,10 +53,29 @@ public sealed class ScenePromptBuilder(ScenePromptTemplateLoader templateLoader)
         var userPrompt = templateLoader.Load("GENERATE_OUTLINE_USER.md")
             .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
             .Replace("{{TEMPLATE_HINT}}", templateHint, StringComparison.Ordinal)
+            .Replace("{{SCENE_COUNT}}", effectiveSceneCount.ToString(), StringComparison.Ordinal)
+            .Replace("{{TARGET_DURATION_SECS}}", effectiveDuration.ToString(), StringComparison.Ordinal)
+            .Replace("{{WORDS_PER_SCENE}}", wordsPerScene.ToString(), StringComparison.Ordinal)
+            .Replace("{{VIDEO_MODE}}", string.IsNullOrWhiteSpace(videoMode) ? "short" : videoMode, StringComparison.Ordinal)
+            .Replace("{{VIDEO_RATIO}}", string.IsNullOrWhiteSpace(videoRatio) ? "9:16" : videoRatio, StringComparison.Ordinal)
             .Replace("{{KEY_POINTS_BLOCK}}", keyPointsBlock.Length > 0 ? keyPointsBlock + "\n\n" : string.Empty, StringComparison.Ordinal)
             .Replace("{{CONTENT}}", content, StringComparison.Ordinal);
 
-        return (systemPrompt, userPrompt, 1000);
+        return (systemPrompt, userPrompt, Math.Clamp(500 + effectiveSceneCount * 90, 1000, 2600));
+    }
+
+    private static int EstimateSceneCount(int durationSecs, string videoMode, int selectedKeyPointCount)
+    {
+        if (string.Equals(videoMode, "full_explainer", StringComparison.OrdinalIgnoreCase))
+            return Math.Clamp(durationSecs / 24, 14, 28);
+
+        var durationCount = durationSecs <= 60
+            ? 6
+            : durationSecs <= 90
+                ? 8
+                : Math.Clamp(durationSecs / 20, 8, 16);
+
+        return Math.Clamp(Math.Max(durationCount, Math.Min(selectedKeyPointCount + 2, durationCount)), 3, durationCount);
     }
 
     /// <inheritdoc />

@@ -20,8 +20,9 @@ public class UnsplashImageProvider(IHttpClientFactory httpClientFactory, IConfig
         try
         {
             var client = CreateClient(accessKey);
+            var orientation = ResolveOrientation(request.AspectRatio);
             var json   = await client.GetStringAsync(
-                $"https://api.unsplash.com/search/photos?query={encoded}&per_page=10&orientation=portrait");
+                $"https://api.unsplash.com/search/photos?query={encoded}&per_page=20&orientation={orientation}");
 
             var results = JsonNode.Parse(json)?["results"]?.AsArray()
                 ?? throw new InvalidOperationException("No Unsplash results.");
@@ -29,14 +30,28 @@ public class UnsplashImageProvider(IHttpClientFactory httpClientFactory, IConfig
             if (results.Count == 0)
                 throw new InvalidOperationException($"No Unsplash results for: {query}");
 
-            var pick = results[Random.Shared.Next(Math.Min(5, results.Count))];
-            var url  = pick?["urls"]?["regular"]?.GetValue<string>()
+            var ranked = results
+                .OrderByDescending(p => p?["width"]?.GetValue<int>() ?? 0)
+                .ThenByDescending(p => p?["height"]?.GetValue<int>() ?? 0)
+                .Take(Math.Min(8, results.Count))
+                .ToArray();
+
+            var pick = ranked[Random.Shared.Next(ranked.Length)];
+            var url  = pick?["urls"]?["full"]?.GetValue<string>()
+                    ?? pick?["urls"]?["regular"]?.GetValue<string>()
                     ?? throw new InvalidOperationException("No URL in Unsplash response.");
 
             return await client.GetByteArrayAsync(url);
         }
         finally { Slim.Release(); }
     }
+
+    private static string ResolveOrientation(string aspectRatio) => aspectRatio switch
+    {
+        "16:9" => "landscape",
+        "1:1" => "squarish",
+        _ => "portrait"
+    };
 
     private HttpClient CreateClient(string accessKey)
     {

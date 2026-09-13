@@ -125,12 +125,19 @@ public class ScenePlannerService(ILogger<ScenePlannerService> logger) : IScenePl
         var allConcepts = MergeWithEnumeratedConcepts(intent.CoreConcepts, ctx.Research.Context);
 
         // Ensure there are enough concept slots for every item — expand scene list if needed
+        var maxAutoScenes = MaxAutoScenesForDuration(intent.TargetDurationSecs, ctx.Request.VideoMode);
         var targetCount = userLockedSceneCount
             ? intent.RecommendedSceneCount
-            : Math.Max(intent.RecommendedSceneCount, allConcepts.Length + 2);
+            : Math.Min(
+                maxAutoScenes,
+                Math.Max(intent.RecommendedSceneCount, allConcepts.Length + 2));
         var trimmed     = TrimToTargetCount(baseFlow, targetCount);
-        if (!userLockedSceneCount)
+        if (!userLockedSceneCount && trimmed.Count < maxAutoScenes)
+        {
             trimmed = EnsureConceptCoverage(trimmed, allConcepts);
+            if (trimmed.Count > maxAutoScenes)
+                trimmed = TrimToTargetCount(trimmed.ToArray(), maxAutoScenes);
+        }
 
         var concepts = DistributeConcepts(trimmed, allConcepts);
 
@@ -311,10 +318,26 @@ public class ScenePlannerService(ILogger<ScenePlannerService> logger) : IScenePl
 
     private static int ScaleWordCount(int baseWords, int durationSecs, int sceneCount)
     {
-        // 150 wpm — matches PrepareInternalAsync; short videos ~25 words/scene, long ~65 words/scene.
-        var secondsPerScene = durationSecs / Math.Max(1, sceneCount);
-        var scaled = (int)(secondsPerScene / 60.0 * 150);
-        return Math.Max(baseWords, scaled);
+        // Keep narration budgets tied to the selected target duration instead of role defaults.
+        var secondsPerScene = durationSecs / Math.Max(1.0, sceneCount);
+        var durationBudget = (int)Math.Round(secondsPerScene / 60.0 * 130);
+
+        if (baseWords <= 30)
+            return Math.Clamp(durationBudget, 12, 34);
+
+        return Math.Clamp(durationBudget, 18, 95);
+    }
+
+    private static int MaxAutoScenesForDuration(int durationSecs, string? videoMode)
+    {
+        if (string.Equals(videoMode, "full_explainer", StringComparison.OrdinalIgnoreCase))
+            return durationSecs >= 480 ? 28 : 20;
+
+        if (durationSecs <= 60) return 6;
+        if (durationSecs <= 90) return 8;
+        if (durationSecs <= 180) return 12;
+        if (durationSecs <= 240) return 16;
+        return 20;
     }
 
     // Guarantees each scene has a distinct learning target, even when

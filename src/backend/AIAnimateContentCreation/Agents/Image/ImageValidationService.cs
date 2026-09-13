@@ -2,7 +2,7 @@ namespace AIAnimateContentCreation.Agents.Image;
 
 /// <summary>
 /// Validates raw image bytes before they are saved to disk.
-/// Checks: magic bytes (format), minimum file size, minimum resolution, portrait orientation.
+/// Checks: magic bytes (format), minimum file size, minimum resolution, and target orientation.
 /// </summary>
 public class ImageValidationService
 {
@@ -18,8 +18,10 @@ public class ImageValidationService
         if (w > 0 && h > 0)
         {
             if (w < MinDimension || h < MinDimension) return false;
-            // Portrait check for 9:16 content
             if (aspectRatio == "9:16" && w > h)       return false;
+            if (aspectRatio == "16:9" && h > w)       return false;
+            if (aspectRatio == "1:1" && Math.Abs(w - h) > Math.Max(w, h) * 0.20) return false;
+            if (aspectRatio == "3:4" && w > h)        return false;
         }
 
         return true;

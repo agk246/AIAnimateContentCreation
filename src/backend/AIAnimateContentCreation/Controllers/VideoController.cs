@@ -275,7 +275,9 @@ public class VideoController(
             var imagePath = Path.Combine(sessionDir, "images", $"scene_{i + 1}.png");
             var audioPath = Path.Combine(sessionDir, "audio",  $"scene_{i + 1}.mp3");
 
-            await videoService.CreatePlaceholderImageAsync(new VideoCreatePlaceholderImageRequest(imagePath, i));
+            var (placeholderWidth, placeholderHeight) = VideoFormatProfile.GetCanvas(request.VideoMode);
+            await videoService.CreatePlaceholderImageAsync(
+                new VideoCreatePlaceholderImageRequest(imagePath, i, placeholderWidth, placeholderHeight));
 
             sessionScenes[i] = new SessionSceneData
             {
@@ -443,8 +445,8 @@ public class VideoController(
                         "[AssetQueryVariants] scene={Index} primary={Primary} fallback={Fallback} alternative={Alternative}",
                         s.SceneIndex, Cap(variants.PrimaryQuery, 120), Cap(variants.FallbackQuery, 120), Cap(variants.AlternativeQuery, 120));
                     var newSource = isStockModel
-                        ? await FetchAssetWithQueryVariants(variants, imagePath, assetModel, s.SceneIndex)
-                        : await FetchAssetWithFallback(query, imagePath, assetModel, s.SceneIndex);
+                        ? await FetchAssetWithQueryVariants(variants, imagePath, assetModel, s.SceneIndex, session.VideoMode)
+                        : await FetchAssetWithFallback(query, imagePath, assetModel, s.SceneIndex, session.VideoMode);
                     if (assetModel.Equals("pexels-video", StringComparison.OrdinalIgnoreCase)
                         && newSource.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
                     {
@@ -461,7 +463,7 @@ public class VideoController(
                             // whose "alt1"/"alt2" suffixes carried no visual meaning for Pexels search.
                             var variedQuery = retryQueries[attempts];
                             attempts++;
-                            newSource = await FetchAssetWithFallback(variedQuery, imagePath, assetModel, s.SceneIndex + attempts * 37);
+                            newSource = await FetchAssetWithFallback(variedQuery, imagePath, assetModel, s.SceneIndex + attempts * 37, session.VideoMode);
                             if (!newSource.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
                                 break;
                         }
@@ -472,7 +474,12 @@ public class VideoController(
                     if (newSource.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
                     {
                         try { await videoService.ExtractThumbnailAsync(new VideoExtractThumbnailRequest(newSource, imagePath)); }
-                        catch { await videoService.CreatePlaceholderImageAsync(new VideoCreatePlaceholderImageRequest(imagePath, s.SceneIndex % 5)); }
+                        catch
+                        {
+                            var (thumbWidth, thumbHeight) = VideoFormatProfile.GetCanvas(session.VideoMode);
+                            await videoService.CreatePlaceholderImageAsync(
+                                new VideoCreatePlaceholderImageRequest(imagePath, s.SceneIndex % 5, thumbWidth, thumbHeight));
+                        }
                         try { await videoService.NormalizeSceneVideoAsync(new VideoNormalizeSceneRequest(newSource, sceneVideoPath, session.VideoMode)); }
                         catch
                         {
@@ -943,7 +950,9 @@ public class VideoController(
             if (scriptOnly)
             {
                 var nr = scene.Narration;
-                await videoService.CreatePlaceholderImageAsync(new VideoCreatePlaceholderImageRequest(imagePath, i));
+                var (scriptPlaceholderWidth, scriptPlaceholderHeight) = VideoFormatProfile.GetCanvas(request.VideoMode);
+                await videoService.CreatePlaceholderImageAsync(
+                    new VideoCreatePlaceholderImageRequest(imagePath, i, scriptPlaceholderWidth, scriptPlaceholderHeight));
 
                 sessionScenes[i] = new SessionSceneData
                 {
@@ -1046,15 +1055,15 @@ public class VideoController(
                 catch
                 {
                     assetTask = isStockModel
-                        ? FetchAssetWithQueryVariants(variants, imagePath, assetModel, i)
-                        : FetchAssetWithFallback(query, imagePath, assetModel, i);
+                        ? FetchAssetWithQueryVariants(variants, imagePath, assetModel, i, request.VideoMode)
+                        : FetchAssetWithFallback(query, imagePath, assetModel, i, request.VideoMode);
                 }
             }
             else
             {
                 assetTask = isStockModel
-                    ? FetchAssetWithQueryVariants(variants, imagePath, assetModel, i)
-                    : FetchAssetWithFallback(query, imagePath, assetModel, i);
+                    ? FetchAssetWithQueryVariants(variants, imagePath, assetModel, i, request.VideoMode)
+                    : FetchAssetWithFallback(query, imagePath, assetModel, i, request.VideoMode);
             }
 
             var narration  = scene.Narration;
@@ -1069,7 +1078,12 @@ public class VideoController(
                 catch
                 {
                     // Thumbnail extraction failed — coloured placeholder so review grid is never dark
-                    try { await videoService.CreatePlaceholderImageAsync(new VideoCreatePlaceholderImageRequest(imagePath, i)); }
+                    try
+                    {
+                        var (thumbWidth, thumbHeight) = VideoFormatProfile.GetCanvas(request.VideoMode);
+                        await videoService.CreatePlaceholderImageAsync(
+                            new VideoCreatePlaceholderImageRequest(imagePath, i, thumbWidth, thumbHeight));
+                    }
                     catch { /* truly optional */ }
                 }
             }
@@ -1297,7 +1311,7 @@ public class VideoController(
         var regenerateModel = ResolveRegenerationModel(session, s);
         var newSource = await FetchAssetWithFallback(
             !string.IsNullOrWhiteSpace(s.AiImagePrompt) ? s.AiImagePrompt : s.StockSearchQuery,
-            imagePath, regenerateModel, cacheVariant);
+            imagePath, regenerateModel, cacheVariant, session.VideoMode);
 
         if (System.IO.File.Exists(sceneVideoPath))
         {
@@ -1414,7 +1428,13 @@ public class VideoController(
             if (!System.IO.File.Exists(s.SourcePath))
             {
                 logger.LogWarning("[Assemble] Missing image for scene {Index}, creating placeholder.", s.SceneIndex);
-                try { await videoService.CreatePlaceholderImageAsync(new VideoCreatePlaceholderImageRequest(s.SourcePath, s.SceneIndex % 5)); } catch { }
+                try
+                {
+                    var (missingWidth, missingHeight) = VideoFormatProfile.GetCanvas(session.VideoMode);
+                    await videoService.CreatePlaceholderImageAsync(
+                        new VideoCreatePlaceholderImageRequest(s.SourcePath, s.SceneIndex % 5, missingWidth, missingHeight));
+                }
+                catch { }
             }
         }
 
@@ -1547,7 +1567,9 @@ public class VideoController(
             }
             catch
             {
-                await videoService.CreatePlaceholderImageAsync(new VideoCreatePlaceholderImageRequest(imagePath, sceneIndex % 5));
+                var (uploadPlaceholderWidth, uploadPlaceholderHeight) = VideoFormatProfile.GetCanvas(session.VideoMode);
+                await videoService.CreatePlaceholderImageAsync(
+                    new VideoCreatePlaceholderImageRequest(imagePath, sceneIndex % 5, uploadPlaceholderWidth, uploadPlaceholderHeight));
             }
             scene.SourcePath = videoPath;
         }
@@ -1617,7 +1639,9 @@ public class VideoController(
         }
         else
         {
-            await videoService.CreatePlaceholderImageAsync(new VideoCreatePlaceholderImageRequest(imagePath, newIndex));
+            var (addPlaceholderWidth, addPlaceholderHeight) = VideoFormatProfile.GetCanvas(session.VideoMode);
+            await videoService.CreatePlaceholderImageAsync(
+                new VideoCreatePlaceholderImageRequest(imagePath, newIndex, addPlaceholderWidth, addPlaceholderHeight));
             sourcePath = imagePath;
         }
 
@@ -1825,7 +1849,9 @@ public class VideoController(
         var technicalSignals = new[]
         {
             "json", "api", "prompt engineering", "agent", "agents", "rag", "retrieval",
-            "dependency injection", "di", "database", "vector database", "embedding", "microservice", "architecture"
+            "metadata", "metadata filtering", "metadata filter", "data filtering", "semantic search",
+            "query filtering", "search results", "dependency injection", "di", "database",
+            "vector database", "embedding", "microservice", "architecture"
         };
         var realWorldSignals = new[]
         {
@@ -1852,7 +1878,7 @@ public class VideoController(
 
         // Storyboard explicitly says this scene is not stock footage.
         if (vt is "workflow_diagram" or "explainer_diagram" or "text_callout")
-            return "studio-3d";
+            return "cinematic-fast";
 
         if (vt is "product_ui_mockup" or "brand_mockup" or "website_screenshot")
             return "cinematic";
@@ -1862,12 +1888,12 @@ public class VideoController(
         // - news hooks remain real/editorial paths from role/tone mapping
         if (baseModel.Equals("cinematic", StringComparison.OrdinalIgnoreCase)
             && IsAbstractTechnicalScene(topic, narration, stockQuery))
-            return "studio-3d";
+            return "cinematic-fast";
 
         // Even when role mapping asks for stock footage, avoid it for abstract technical content.
         if (baseModel.Equals("pexels-video", StringComparison.OrdinalIgnoreCase)
             && IsAbstractTechnicalScene(topic, narration, stockQuery))
-            return "cinematic";
+            return "cinematic-fast";
 
         return baseModel;
     }
@@ -1883,7 +1909,8 @@ public class VideoController(
         SceneQueryVariants variants,
         string path,
         string model,
-        int cacheVariant)
+        int cacheVariant,
+        string videoMode = "short")
     {
         var candidates = new[] { variants.PrimaryQuery, variants.FallbackQuery, variants.AlternativeQuery }
             .Where(q => !string.IsNullOrWhiteSpace(q))
@@ -1901,13 +1928,18 @@ public class VideoController(
                 if (model.Equals("pexels-video", StringComparison.OrdinalIgnoreCase))
                 {
                     var outputPath = Path.ChangeExtension(path, ".mp4");
-                    await videoAssetService.GenerateAndSaveAsync(query, outputPath, cacheVariant++);
+                    await videoAssetService.GenerateAndSaveAsync(query, outputPath, cacheVariant++, videoMode);
                     if (System.IO.File.Exists(outputPath))
                         return outputPath;
                 }
                 else
                 {
-                    var output = await imageService.GenerateAndSaveAsync(query, path, model, cacheVariant++);
+                    var output = await imageService.GenerateAndSaveAsync(
+                        query,
+                        path,
+                        model,
+                        cacheVariant++,
+                        VideoFormatProfile.GetRatioLabel(videoMode));
                     if (System.IO.File.Exists(output))
                         return output;
                 }
@@ -1918,20 +1950,21 @@ public class VideoController(
             }
         }
 
-        return await FetchAssetWithFallback(variants.PrimaryQuery, path, model, cacheVariant);
+        return await FetchAssetWithFallback(variants.PrimaryQuery, path, model, cacheVariant, videoMode);
     }
 
-    private async Task<string> FetchAssetWithFallback(string prompt, string path, string model, int cacheVariant)
+    private async Task<string> FetchAssetWithFallback(string prompt, string path, string model, int cacheVariant, string videoMode = "short")
     {
+        var aspectRatio = VideoFormatProfile.GetRatioLabel(videoMode);
         try
         {
             if (model.Equals("pexels-video", StringComparison.OrdinalIgnoreCase))
             {
                 var videoPath = Path.ChangeExtension(path, ".mp4");
-                await videoAssetService.GenerateAndSaveAsync(prompt, videoPath, cacheVariant);
+                await videoAssetService.GenerateAndSaveAsync(prompt, videoPath, cacheVariant, videoMode);
                 return videoPath;
             }
-            return await imageService.GenerateAndSaveAsync(prompt, path, model, cacheVariant);
+            return await imageService.GenerateAndSaveAsync(prompt, path, model, cacheVariant, aspectRatio);
         }
         catch (Exception ex1)
         {
@@ -1950,11 +1983,13 @@ public class VideoController(
             ? stockQueryAgent.ExtractFallbackQuery(prompt)   // AI prompts are too verbose for stock search
             : stockQueryAgent.ExtractFallbackQuery(prompt);
 
-        try { return await imageService.GenerateAndSaveAsync(fallbackPrompt, path, fallbackModel, cacheVariant + 1); }
+        try { return await imageService.GenerateAndSaveAsync(fallbackPrompt, path, fallbackModel, cacheVariant + 1, aspectRatio); }
         catch (Exception ex2)
         {
             logger.LogWarning("Asset attempt 2 scene {V}: {E}. Using placeholder.", cacheVariant, ex2.Message);
-            await videoService.CreatePlaceholderImageAsync(new VideoCreatePlaceholderImageRequest(path, cacheVariant % 5));
+            var (placeholderWidth, placeholderHeight) = VideoFormatProfile.GetCanvas(videoMode);
+            await videoService.CreatePlaceholderImageAsync(
+                new VideoCreatePlaceholderImageRequest(path, cacheVariant % 5, placeholderWidth, placeholderHeight));
             return path;
         }
     }

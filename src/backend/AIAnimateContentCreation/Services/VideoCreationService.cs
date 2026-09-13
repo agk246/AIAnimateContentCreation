@@ -124,7 +124,7 @@ public class VideoCreationService(
         await RunFfmpegAsync(
             $"-y -loop 1 -i \"{imagePath}\" -t {seconds} " +
             $"-vf \"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}\" " +
-            $"-c:v libx264 -pix_fmt yuv420p -r 25 -movflags +faststart \"{videoPath}\"");
+            $"-c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -r 30 -movflags +faststart \"{videoPath}\"");
     }
 
     public async Task NormalizeSceneVideoAsync(string inputVideoPath, string outputVideoPath, string videoMode = "short", int seconds = 8)
@@ -134,7 +134,7 @@ public class VideoCreationService(
         await RunFfmpegAsync(
             $"-y -fflags +genpts -avoid_negative_ts make_zero -ss 0 -i \"{inputVideoPath}\" -t {seconds} " +
             $"-vf \"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}\" " +
-            $"-an -c:v libx264 -pix_fmt yuv420p -r 25 -movflags +faststart \"{outputVideoPath}\"");
+            $"-an -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -r 30 -movflags +faststart \"{outputVideoPath}\"");
     }
 
     public async Task<string> CreateSilentAudioAsync(string outputPath, int durationSeconds = 4)
@@ -143,10 +143,10 @@ public class VideoCreationService(
         return outputPath;
     }
 
-    public async Task<string> CreatePlaceholderImageAsync(string outputPath, int sceneIndex)
+    public async Task<string> CreatePlaceholderImageAsync(string outputPath, int sceneIndex, int width = 1080, int height = 1920)
     {
         var color = SceneColors[sceneIndex % SceneColors.Length];
-        await RunFfmpegAsync($"-y -f lavfi -i \"color=c={color}:s=1080x1920:r=1\" -frames:v 1 \"{outputPath}\"");
+        await RunFfmpegAsync($"-y -f lavfi -i \"color=c={color}:s={width}x{height}:r=1\" -frames:v 1 \"{outputPath}\"");
         return outputPath;
     }
 
@@ -189,15 +189,15 @@ public class VideoCreationService(
                             $"[base][logo]overlay=W-w-20:H-h-20[outv]";
 
                         ffmpegArgs = scene.IsVideoSource
-                            ? $"-y -fflags +genpts -avoid_negative_ts make_zero -stream_loop -1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -i \"{brand.LogoPath}\" -filter_complex \"{filterComplex}\" -map [outv] -map 1:a:0 -af \"aresample=async=1:first_pts=0\" -c:v libx264 -preset ultrafast -c:a pcm_s16le -muxpreload 0 -muxdelay 0 -pix_fmt yuv420p {durationArg} \"{clipPath}\""
-                            : $"-y -framerate 25 -loop 1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -i \"{brand.LogoPath}\" -filter_complex \"{filterComplex}\" -map [outv] -map 1:a:0 -c:v libx264 -preset ultrafast -tune stillimage -c:a pcm_s16le -pix_fmt yuv420p -r 25 {durationArg} \"{clipPath}\"";
+                            ? $"-y -fflags +genpts -avoid_negative_ts make_zero -stream_loop -1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -i \"{brand.LogoPath}\" -filter_complex \"{filterComplex}\" -map [outv] -map 1:a:0 -af \"aresample=async=1:first_pts=0\" -c:v libx264 -preset veryfast -crf 18 -c:a pcm_s16le -muxpreload 0 -muxdelay 0 -pix_fmt yuv420p {durationArg} \"{clipPath}\""
+                            : $"-y -framerate 30 -loop 1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -i \"{brand.LogoPath}\" -filter_complex \"{filterComplex}\" -map [outv] -map 1:a:0 -c:v libx264 -preset veryfast -crf 18 -tune stillimage -c:a pcm_s16le -pix_fmt yuv420p -r 30 {durationArg} \"{clipPath}\"";
                     }
                     else
                     {
                         var vf = videoFilterBuilder.BuildVideoFilter(scene, fontPath, audioDuration, i, brand, videoMode);
                         ffmpegArgs = scene.IsVideoSource
-                            ? $"-y -fflags +genpts -avoid_negative_ts make_zero -stream_loop -1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -map 0:v:0 -map 1:a:0 -af \"aresample=async=1:first_pts=0\" -c:v libx264 -preset ultrafast -c:a pcm_s16le -muxpreload 0 -muxdelay 0 -vf \"{vf}\" -pix_fmt yuv420p {durationArg} \"{clipPath}\""
-                            : $"-y -framerate 25 -loop 1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -tune stillimage -c:a pcm_s16le -vf \"{vf}\" -pix_fmt yuv420p -r 25 {durationArg} \"{clipPath}\"";
+                            ? $"-y -fflags +genpts -avoid_negative_ts make_zero -stream_loop -1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -map 0:v:0 -map 1:a:0 -af \"aresample=async=1:first_pts=0\" -c:v libx264 -preset veryfast -crf 18 -c:a pcm_s16le -muxpreload 0 -muxdelay 0 -vf \"{vf}\" -pix_fmt yuv420p {durationArg} \"{clipPath}\""
+                            : $"-y -framerate 30 -loop 1 -i \"{scene.SourcePath}\" -i \"{scene.AudioPath}\" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset veryfast -crf 18 -tune stillimage -c:a pcm_s16le -vf \"{vf}\" -pix_fmt yuv420p -r 30 {durationArg} \"{clipPath}\"";
                     }
 
                     await RunFfmpegAsync(ffmpegArgs);
@@ -219,7 +219,7 @@ public class VideoCreationService(
             await RunFfmpegAsync(
                 $"-y -f concat -safe 0 -i \"{concatListPath}\" " +
                 $"-fflags +genpts -vsync cfr -af \"aresample=async=1:first_pts=0\" " +
-                $"-c:v libx264 -preset veryfast -c:a aac -b:a 128k -movflags +faststart \"{outputPath}\"");
+                $"-c:v libx264 -preset veryfast -crf 18 -c:a aac -b:a 192k -movflags +faststart \"{outputPath}\"");
 
             return outputPath;
         }
