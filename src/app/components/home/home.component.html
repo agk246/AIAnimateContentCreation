@@ -707,7 +707,7 @@
         <div class="px-5 pb-4">
           <p class="text-xs text-white/40 mb-2">Structure template (optional)</p>
           <div class="flex flex-wrap gap-2">
-            @for (t of ['tutorial','news','explainer','story']; track t) {
+            @for (t of ['news','explainer','story']; track t) {
               <button (click)="selectedTemplate.set(selectedTemplate() === t ? '' : t)"
                 class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all capitalize"
                 [class]="selectedTemplate() === t

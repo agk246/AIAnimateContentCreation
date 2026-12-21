@@ -37,7 +37,6 @@ public sealed class ScenePromptBuilder(ScenePromptTemplateLoader templateLoader)
         var wordsPerScene = Math.Max(12, (int)Math.Round(effectiveDuration / Math.Max(1.0, effectiveSceneCount) / 60.0 * 130));
         var templateHint = template.ToLowerInvariant() switch
         {
-            "tutorial" => "Hook -> Problem -> Concept x N (one per key point) -> Examples -> CTA",
             "news" => "Hook -> Context -> Deep Dive -> Impact -> What's Next -> CTA",
             "explainer" => "Hook -> Analogy -> Mechanics -> Mistakes -> Takeaways -> CTA",
             "story" => "Hook -> Real Story -> Conflict -> Resolution -> Takeaways -> CTA",

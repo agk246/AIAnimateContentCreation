@@ -60,42 +60,18 @@ public class ContentAiService(
         var isEducationalTone = contentTone.ToLowerInvariant() is "educational" or "eli5" or "feynman";
         if (isEducationalTone)
         {
-            // Detect whether the context contains an explicit scene plan (from PrepareFromImage)
-            // OR a KEY DATA numbered step list (from ResearchAgentService / regular prepare path).
-            var isExplicitPlan = !string.IsNullOrWhiteSpace(groundedResearchContext)
-                                 && groundedResearchContext.Contains("REQUIRED SCENE PLAN");
-
-            // Extract numbered steps from KEY DATA section (e.g. "• 1. User Query")
-            var keyDataSteps = ExtractKeyDataSteps(groundedResearchContext);
-            var isStepDriven = isExplicitPlan || keyDataSteps.Count >= 3;
-
+            // Keep a supplied scene plan, but do not turn research bullets into a tutorial outline.
+            var hasExplicitPlan = groundedResearchContext?.Contains("REQUIRED SCENE PLAN", StringComparison.Ordinal) == true;
             var ctxPrefixEdu = string.IsNullOrWhiteSpace(groundedResearchContext) ? "" : groundedResearchContext + "\n\n";
 
-            if (isStepDriven)
+            if (hasExplicitPlan && sceneCount > 0)
             {
-                // Build an inline scene plan from KEY DATA steps if no explicit plan exists
-                string scenePlanSection;
-                if (isExplicitPlan)
-                {
-                    scenePlanSection = "Follow the REQUIRED SCENE PLAN above exactly.";
-                }
-                else
-                {
-                    var sb = new System.Text.StringBuilder();
-                    sb.AppendLine("REQUIRED SCENE PLAN — follow this EXACTLY, one JSON scene per line:");
-                    sb.AppendLine("  Scene 1 → Hook       : Introduce the topic with a surprising fact or claim (25-35 words)");
-                    for (int i = 0; i < keyDataSteps.Count; i++)
-                        sb.AppendLine($"  Scene {i + 2} → Concept    : Teach step: {keyDataSteps[i]}  (50-70 words)");
-                    sb.AppendLine($"  Scene {keyDataSteps.Count + 2} → CTA        : Topic-specific closing prompt (15-20 words)");
-                    scenePlanSection = sb.ToString();
-                }
-
-                int totalScenes = isExplicitPlan ? sceneCount : keyDataSteps.Count + 2;
+                int totalScenes = sceneCount;
 
                 return contentPromptTemplateLoader.Load("USER_EDU_STEP_TEMPLATE.md")
                     .Replace("{{CTX_PREFIX}}", ctxPrefixEdu, StringComparison.Ordinal)
                     .Replace("{{CONTINUITY_BLOCK}}", continuityBlock, StringComparison.Ordinal)
-                    .Replace("{{SCENE_PLAN_SECTION}}", scenePlanSection + Environment.NewLine, StringComparison.Ordinal)
+                    .Replace("{{SCENE_PLAN_SECTION}}", "Follow the REQUIRED SCENE PLAN above exactly." + Environment.NewLine, StringComparison.Ordinal)
                     .Replace("{{TOPIC}}", topic, StringComparison.Ordinal)
                     .Replace("{{TOTAL_SCENES}}", totalScenes.ToString(), StringComparison.Ordinal)
                     .Replace("{{WORDS_PER_SCENE_MIN}}", Math.Max(25, targetWordMin / totalScenes).ToString(), StringComparison.Ordinal)
@@ -555,37 +531,6 @@ public class ContentAiService(
         sb.AppendLine("- Avoid generic explanations that could apply to any AI topic.");
         sb.AppendLine("- Mention concrete release details: model names, versions, organizations, dates when present.");
         return sb.ToString();
-    }
-
-    private static List<string> ExtractKeyDataSteps(string? context)
-    {
-        var steps = new List<string>();
-        if (string.IsNullOrWhiteSpace(context)) return steps;
-
-        // Find the KEY DATA block
-        var keyDataIdx = context.IndexOf("KEY DATA:", StringComparison.OrdinalIgnoreCase);
-        if (keyDataIdx < 0) return steps;
-
-        var block = context[keyDataIdx..];
-        // Stop at the next major section heading (all-caps word followed by colon or newline)
-        var nextSection = System.Text.RegularExpressions.Regex.Match(block[10..], @"\n[A-Z]{3,}[^a-z]*:");
-        if (nextSection.Success)
-            block = block[..(nextSection.Index + 10)];
-
-        // Match lines like "• 1. Label", "• 1: Label", "- Step 1: Label", "1. Label", "1) Label"
-        var matches = System.Text.RegularExpressions.Regex.Matches(
-            block,
-            @"(?:^|\n)\s*[•\-*]?\s*(?:Step\s*)?\d+[.:)]\s*(.+)",
-            System.Text.RegularExpressions.RegexOptions.Multiline);
-
-        foreach (System.Text.RegularExpressions.Match m in matches)
-        {
-            var label = m.Groups[1].Value.Trim();
-            if (!string.IsNullOrWhiteSpace(label))
-                steps.Add(label);
-        }
-
-        return steps;
     }
 
     // ── JSON deserialisation options ──────────────────────────────────────────

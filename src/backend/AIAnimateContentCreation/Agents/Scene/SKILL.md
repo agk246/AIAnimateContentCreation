@@ -27,3 +27,5 @@ Convert script/content into clear scene plans and refine scene-level narration/v
 ## Handoffs
 - From `Content` agent: script text.
 - To `Video` agent: per-scene narration + visual intent.
+
+The optional outline templates are News, Explainer, and Story. Omitted and retired template values use the general outline.

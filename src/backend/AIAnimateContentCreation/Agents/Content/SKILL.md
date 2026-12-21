@@ -26,3 +26,5 @@ Generate high-quality narration/script content from topic + context.
 - From `Research` agent: context bundle.
 - To `Scene` agent: script and key points.
 - To `Video` agent: finalized scene narration.
+
+Numbered research facts do not select a tutorial structure; an explicit scene plan, when supplied, still determines scene roles and order.

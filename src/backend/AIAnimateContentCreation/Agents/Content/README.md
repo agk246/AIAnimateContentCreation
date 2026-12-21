@@ -10,3 +10,5 @@ This agent owns the Content domain logic and exposes a stable contract for contr
 ## Boundaries
 - Controllers call the agent interface.
 - Internal implementation can evolve without changing controller code.
+
+Numbered research facts do not select a tutorial structure; an explicit scene plan, when supplied, still determines scene roles and order.

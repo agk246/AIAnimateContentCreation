@@ -14,7 +14,7 @@ public record GenerateOutlineRequest(
     string Topic,
     string Content,
     List<string> SelectedKeyPoints,
-    string Template = "",          // "tutorial" | "news" | "explainer" | "story" | ""
+    string Template = "",          // "news" | "explainer" | "story" | ""
     int SceneCount = 0,
     int TargetDurationSecs = 0,
     string VideoMode = "short",
