@@ -6,3 +6,5 @@
 4. Agent implementation builds a constrained prompt and normalizes the model result to the requested screen count.
 5. Agent returns normalized result.
 6. Controller maps result to API response.
+
+The optional outline templates are News, Explainer, and Story. Omitted and retired template values use the general outline.

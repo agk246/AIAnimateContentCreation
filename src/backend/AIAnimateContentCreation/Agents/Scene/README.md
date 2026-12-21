@@ -11,3 +11,5 @@ This agent owns the Scene domain logic and exposes a stable contract for control
 ## Boundaries
 - Controllers call the agent interface.
 - Internal implementation can evolve without changing controller code.
+
+The optional outline templates are News, Explainer, and Story. Omitted and retired template values use the general outline.
